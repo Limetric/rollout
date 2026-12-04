@@ -123,8 +123,40 @@ func (c *Client) planListingSync(ctx context.Context, pkg string, local []localM
 var syncListingArgs SyncListingArgs
 
 var syncListingCmd = &cobra.Command{
-	Use:         "sync",
-	Short:       "Reconcile a metadata directory with the store (previews the plan; --confirm to apply)",
+	Use:   "sync",
+	Short: "Reconcile a metadata directory with the store (previews the plan; --confirm to apply)",
+	Long: `Preview changes from a fastlane-style metadata directory. Point --dir at the
+directory that contains your locale folders, such as metadata/android.
+
+metadata/android/
+└── en-US/
+    ├── title.txt
+    ├── short_description.txt
+    ├── full_description.txt
+    ├── video.txt
+    └── images/
+        ├── icon.png
+        ├── featureGraphic.png
+        ├── tvBanner.png
+        ├── phoneScreenshots/
+        │   ├── 01.png
+        │   └── 02.jpg
+        ├── sevenInchScreenshots/
+        ├── tenInchScreenshots/
+        ├── tvScreenshots/
+        └── wearScreenshots/
+
+Each text file is optional. Missing files leave their fields unchanged.
+Locales with only changelogs are skipped.
+
+The reader accepts PNG and JPEG files (.png, .jpg, .jpeg). Each image type can
+be a file named after the type or a directory of images read in filename order.
+Use one form per type.
+
+Sync applies text changes by default. Pass --images to also sync images.
+With --images, --delete-missing removes store images with no matching local
+file in the locales being synced, including images of types absent locally.
+Review the preview before applying it with --confirm.`,
 	Annotations: mcpTool("sync_listing"),
 	Args:        cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {

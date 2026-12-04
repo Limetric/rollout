@@ -7,6 +7,7 @@ Everything `rollout` does with Google Play, and what you need to set up first.
 - [Manual setup (CI)](#manual-setup-ci)
 - [Pick a default app](#pick-a-default-app)
 - [Everyday commands](#everyday-commands)
+- [Store listing](#store-listing)
 - [Tool coverage](#tool-coverage)
 - [CSV report exports](#csv-report-exports)
 - [Release semantics](#release-semantics)
@@ -165,6 +166,61 @@ rollout play subscription base-plan set-state --id premium --base-plan monthly -
 rollout confirm <token>
 rollout confirm <second-token>
 ```
+
+## Store listing
+
+Use `rollout play listing set --locale en-US --from-file listing.json` to update
+text for one locale. The JSON object accepts `title`, `short_description`,
+`full_description`, and `video` (a YouTube URL). An empty string clears that
+field. An omitted key leaves the field unchanged unless you supply its flag.
+
+Use `rollout play listing sync` to update text and optionally images across
+locales from a fastlane-style directory. Point `--dir` at the directory that
+contains the locale folders.
+
+```text
+metadata/android/
+└── en-US/
+    ├── title.txt
+    ├── short_description.txt
+    ├── full_description.txt
+    ├── video.txt
+    └── images/
+        ├── icon.png
+        ├── featureGraphic.png
+        ├── tvBanner.png
+        ├── phoneScreenshots/
+        │   ├── 01.png
+        │   └── 02.jpg
+        ├── sevenInchScreenshots/
+        ├── tenInchScreenshots/
+        ├── tvScreenshots/
+        └── wearScreenshots/
+```
+
+Each text file is optional. Missing files leave their fields unchanged, and
+locales with only `changelogs` are skipped. The reader accepts PNG and JPEG
+files (`.png`, `.jpg`, `.jpeg`). Each image type can be a file named after the
+type or a directory of images read in filename order. Use one form per type.
+
+For example, put the English full description in
+`metadata/android/en-US/full_description.txt` and the phone screenshots in the
+directory shown above. The first command previews the changes. After reviewing
+them, replace `TOKEN` with the returned confirmation token and run the second
+command.
+
+```bash
+rollout play listing sync --dir metadata/android --locales en-US --images
+rollout play listing sync --confirm TOKEN
+```
+
+Sync applies text changes by default. Pass `--images` to also sync images.
+With `--images`, `--delete-missing` removes store images with no matching local
+file in the locales being synced, including images of types absent locally.
+
+To upload individual images, use `rollout play images upload --locale en-US
+--type phoneScreenshots --file 01.png`. Repeat `--file` for multiple images of
+the same type. Review the preview and apply it with `rollout confirm TOKEN`.
 
 ## Tool coverage
 

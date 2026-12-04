@@ -288,8 +288,15 @@ var (
 )
 
 var setListingCmd = &cobra.Command{
-	Use:         "set",
-	Short:       "Set store listing text for a locale (previews first; --confirm to apply)",
+	Use:   "set",
+	Short: "Set store listing text for a locale (previews first; --confirm to apply)",
+	Long: `Preview changes to the store listing text for one locale.
+
+Use --from-file to read a JSON object with string keys title, short_description,
+full_description, and video. An empty string clears that field. An omitted key
+leaves the field unchanged unless you supply its flag.
+
+Review the preview before applying it with --confirm.`,
 	Annotations: mcpTool("update_listing"),
 	Args:        cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
