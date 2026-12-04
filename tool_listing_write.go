@@ -292,9 +292,9 @@ var setListingCmd = &cobra.Command{
 	Short: "Set store listing text for a locale (previews first; --confirm to apply)",
 	Long: `Preview changes to the store listing text for one locale.
 
-Use --from-file to read a JSON object with string keys title, short_description,
-full_description, and video. An empty string clears that field. An omitted key
-leaves the field unchanged unless you supply its flag.
+Use --from-file to read a JSON object with the keys title, short_description,
+full_description, and video. Each value is a string. An empty string clears
+that field. An omitted key leaves the field unchanged unless you supply its flag.
 
 Review the preview before applying it with --confirm.`,
 	Annotations: mcpTool("update_listing"),

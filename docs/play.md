@@ -173,8 +173,9 @@ rollout confirm <second-token>
 
 Use `rollout play listing set --locale en-US --from-file listing.json` to update
 text for one locale. The JSON object accepts `title`, `short_description`,
-`full_description`, and `video` (a YouTube URL). An empty string clears that
-field. An omitted key leaves the field unchanged unless you supply its flag.
+`full_description`, and `video` (a YouTube URL). Each value is a string. An empty
+string clears that field. An omitted key leaves the field unchanged unless you
+supply its flag.
 
 Use `rollout play listing sync` to update text and optionally images across
 locales from a fastlane-style directory. Point `--dir` at the directory that
@@ -207,9 +208,9 @@ type or a directory of images read in filename order. Use one form per type.
 
 For example, put the English full description in
 `metadata/android/en-US/full_description.txt` and the phone screenshots in the
-directory shown above. The first command previews the changes. After reviewing
-them, replace `TOKEN` with the returned confirmation token and run the second
-command.
+directory shown above. With a [default app configured](#pick-a-default-app), run
+the first command to preview the changes. After reviewing them, replace `TOKEN`
+with the returned confirmation token and run the second command.
 
 ```bash
 rollout play listing sync --dir metadata/android --locales en-US --images
@@ -229,8 +230,10 @@ To finish setup after syncing listing text and images, see
 
 ### What has to be done in Play Console
 
-The [Android Publisher API v3 reference](https://developers.google.com/android-publisher/api-ref/rest)
-has no endpoints for the tasks below. Complete them in Play Console.
+Use Play Console for the tasks below when setting up an app for distribution
+on Google Play. The
+[Android Publisher API v3 reference](https://developers.google.com/android-publisher/api-ref/rest)
+has no endpoints for these tasks.
 
 | Console-only task | Where to go in Play Console |
 | --- | --- |
