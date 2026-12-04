@@ -8,6 +8,7 @@ Everything `rollout` does with Google Play, and what you need to set up first.
 - [Pick a default app](#pick-a-default-app)
 - [Everyday commands](#everyday-commands)
 - [Store listing](#store-listing)
+  - [What has to be done in Play Console](#what-has-to-be-done-in-play-console)
 - [Tool coverage](#tool-coverage)
 - [CSV report exports](#csv-report-exports)
 - [Release semantics](#release-semantics)
@@ -17,9 +18,10 @@ Everything `rollout` does with Google Play, and what you need to set up first.
 
 ## Prerequisites
 
-You need a Google Play Console account with an app that already exists. **There
-is no API for creating an app** — it must be created in the Console, and it must
-have at least one uploaded artifact before the API can see it at all.
+You need a Google Play Console account with an app that already exists. See
+[What has to be done in Play Console](#what-has-to-be-done-in-play-console) for
+app creation. The app must have at least one uploaded artifact before the API
+can see it.
 
 Then, in a Google Cloud project:
 
@@ -221,6 +223,25 @@ file in the locales being synced, including images of types absent locally.
 To upload individual images, use `rollout play images upload --locale en-US
 --type phoneScreenshots --file 01.png`. Repeat `--file` for multiple images of
 the same type. Review the preview and apply it with `rollout confirm TOKEN`.
+
+To finish setup after syncing listing text and images, see
+[What has to be done in Play Console](#what-has-to-be-done-in-play-console).
+
+### What has to be done in Play Console
+
+The [Android Publisher API v3 reference](https://developers.google.com/android-publisher/api-ref/rest)
+has no endpoints for the tasks below. Complete them in Play Console.
+
+| Console-only task | Where to go in Play Console |
+| --- | --- |
+| Create an app | **All apps → Create app**. [App creation guide](https://support.google.com/googleplay/android-developer/answer/9859152) |
+| Choose a category | **Grow users → Store presence → Store settings → App category**. [Category and tags guide](https://support.google.com/googleplay/android-developer/answer/9859673) |
+| Add tags | **Grow users → Store presence → Store settings → App category → Manage tags**. [Category and tags guide](https://support.google.com/googleplay/android-developer/answer/9859673) |
+| Complete the content rating questionnaire | **Monitor and improve → Policy and programs → App content → Content ratings**. [Content rating guide](https://support.google.com/googleplay/android-developer/answer/9859655) |
+| Set the privacy policy URL | **Monitor and improve → Policy and programs → App content → Privacy policy**. [App content guide](https://support.google.com/googleplay/android-developer/answer/9859455) |
+| Read the current Data safety declaration | **Monitor and improve → Policy and programs → App content → Data safety**. Open the form to review or export its responses. [Data safety guide](https://support.google.com/googleplay/android-developer/answer/10787469) |
+| Declare the target audience | **Monitor and improve → Policy and programs → App content → Target audience and content**. [App content guide](https://support.google.com/googleplay/android-developer/answer/9859455) |
+| Set the app itself to free or paid | **Monetize with Play → Products → App pricing**. [App pricing guide](https://support.google.com/googleplay/android-developer/answer/6334373) |
 
 ## Tool coverage
 
@@ -479,11 +500,10 @@ grammar is a nested selector language that no flag set expresses well — run
 `rollout play device-tiers` to see the shape of an existing one. Configurations
 are append-only; creating one never edits another.
 
-`data-safety set` uploads the CSV exported from Play Console → App content →
-Data safety. Play offers **no read** for this form, so rollout cannot show what
-is live, diff against it, or put it back — keep the CSV that is currently
-published. That is also why no read tool for it exists here: a tool that could
-only answer "unsupported" is worse than its absence.
+`data-safety set` uploads a CSV via the
+[write-only Data safety endpoint](https://developers.google.com/android-publisher/api-ref/rest/v3/applications/dataSafety).
+See [What has to be done in Play Console](#what-has-to-be-done-in-play-console)
+to review or export the current declaration before replacing it.
 
 ## Guard rails
 
