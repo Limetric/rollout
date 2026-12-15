@@ -552,7 +552,9 @@ the product is part of an ongoing campaign or experiment.
 
 Rollout checks every purchase option and every page of its offers. An
 incomplete inventory or **any offer**, even a draft, blocks deletion.
-Inspect the reported dependencies with `product offer get`. Handle any
+The error groups offer IDs and states by purchase option. Inspect terms
+and regional coverage with `product offer get` or `play_get_product_offer`.
+Handle any
 eligible offers separately, then preview again. Product deletion has no
 force or cascade option and never cancels pre-orders. Blocking
 `delete_purchase_option` also prevents deleting a product with options.

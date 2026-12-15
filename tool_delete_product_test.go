@@ -209,7 +209,7 @@ func TestDeleteProductOffersBlock(t *testing.T) {
 	if err == nil || res.Applied || res.ConfirmToken != "" || len(api.calls()) != 4 {
 		t.Fatalf("preview = %+v, err = %v, calls = %v", res, err, api.calls())
 	}
-	for _, want := range []string{"buy-now/early", "DRAFT", "0.2", "buy-now/bonus", "free", "sibling/launch", "ACTIVE", "2099-01-02", "US", "separately", "No cascade"} {
+	for _, want := range []string{"buy-now: early (DRAFT) bonus (DRAFT)", "sibling: launch (ACTIVE)", "play_get_product_offer", "separately", "No cascade"} {
 		if !strings.Contains(strings.ToLower(err.Error()), strings.ToLower(want)) {
 			t.Errorf("missing %q: %v", want, err)
 		}

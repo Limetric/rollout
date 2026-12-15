@@ -69,7 +69,7 @@ func (i deleteProductIntent) snapshot(ctx context.Context, c *Client, pkg string
 	b.WriteString("Check Play Console for campaigns and price experiments using this product. Pause external edits until deletion completes.\n")
 	fmt.Fprintf(&b, "Listings and settings to remove: %s\nPurchase options to remove (%d):", deletionSettings(fields, "packageName", "productId", "purchaseOptions"), len(options))
 	seen := map[string]bool{}
-	blocked := false
+	var blockers strings.Builder
 	for n, o := range p.PurchaseOptions {
 		id := o.PurchaseOptionID
 		if !optionOrOfferID.MatchString(id) || seen[id] {
@@ -93,7 +93,7 @@ func (i deleteProductIntent) snapshot(ctx context.Context, c *Client, pkg string
 		if err := appendOptionPrices(&b, opt); err != nil {
 			return nil, "", fmt.Errorf("purchase option %s: %w", id, err)
 		}
-		target := ProductOffersArgs{PackageName: pkg, ProductID: i.ProductID, PurchaseOptionID: id, IncludeRaw: true}
+		target := ProductOffersArgs{PackageName: pkg, ProductID: i.ProductID, PurchaseOptionID: id}
 		list, err := c.readOfferPages(ctx, productOfferPageArgs{ProductOffersArgs: target, inventory: true}, false)
 		if err != nil {
 			return nil, "", fmt.Errorf("inspect offers under %s: %w", id, err)
@@ -101,24 +101,21 @@ func (i deleteProductIntent) snapshot(ctx context.Context, c *Client, pkg string
 		if list.Truncated {
 			return nil, "", fmt.Errorf("incomplete offer inventory for %s — check all pages in Play Console", id)
 		}
-		fmt.Fprintf(&b, "\nDependent offers (%d):", len(list.Offers))
+		if len(list.Offers) == 0 {
+			b.WriteString("\nDependent offers (0):")
+			continue
+		}
+		// Error text can be truncated by MCP hosts. Keep every blocker together
+		// and print the option ID only once, regardless of regional coverage.
+		fmt.Fprintf(&blockers, "\n%s:", id)
 		for _, offer := range list.Offers {
-			blocked = true
-			fmt.Fprintf(&b, "\n%s/%s: %s %s\n", id, offer.OfferID, offer.Kind, offer.State)
-			// Keep large regional offers readable. Unknown or incomplete terms
-			// still block deletion and must remain inspectable.
-			regions, err := productOfferPrices(offer, opt, "delete")
-			if err != nil || offer.Kind == "unknown" {
-				b.Write(offer.Raw)
-				continue
-			}
-			appendGroupedOfferTerms(&b, offer, regions)
+			fmt.Fprintf(&blockers, " %s (%s)", offer.OfferID, orNone(offer.State))
 		}
 	}
 	// The parent endpoint has no documented way to select or acknowledge
 	// cascading offer deletion. Both reads must prove that every list is empty.
-	if blocked {
-		return nil, "", fmt.Errorf("dependent offers block product deletion. No cascade is supported. Review each offer separately in Play Console or use rollout play product offer delete for drafts. Never cancel pending pre-orders as part of deletion.\n%s", b.String())
+	if blockers.Len() > 0 {
+		return nil, "", fmt.Errorf("dependent offers block product deletion. No cascade is supported. Review these separately with rollout play product offer get or play_get_product_offer for terms and regional coverage. Only drafts can be deleted. Do not cancel pre-orders as part of deletion.\nPurchase option: offer (state)%s", blockers.String())
 	}
 	data, err := json.Marshal(fields)
 	if err != nil {
