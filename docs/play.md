@@ -171,6 +171,10 @@ rollout play product get --id premium --format json
 rollout play product offers --id premium --purchase-option buy --format table
 rollout play product offer get --id premium --purchase-option buy --offer sale
 
+# Activate an eligible offer without changing its purchase option
+rollout play product offer set-state --id premium --purchase-option buy --offer sale --state active
+rollout confirm <token>
+
 # Cancel an active pre-order and all its pending orders before release
 rollout play product offer cancel --id premium --purchase-option buy --offer preorder
 rollout confirm <first-token>
@@ -331,6 +335,7 @@ Monetization:
 | `play_get_product` | Inspect a one-time product by ID, including all purchase options and regional prices |
 | `play_product_offers` | List offers for one buy or rent option on a one-time product |
 | `play_get_product_offer` | Inspect one offer by product, purchase option and offer ID |
+| `play_set_product_offer_state` | Activate or deactivate one eligible offer on a one-time product |
 | `play_cancel_product_offer` | Cancel an active pre-order before release and all associated pending orders (two confirmations) |
 | `play_subscriptions` | Subscriptions with their base plans and offers inlined |
 | `play_subscription` | One subscription in detail |
@@ -445,7 +450,7 @@ decides what can write to it.
 | Resource | Holds | Written by |
 | --- | --- | --- |
 | `inappproducts` | Managed products (the original catalogue) | `play_update_product` |
-| `monetization.oneTimeProducts` | One-time products with purchase options and offers | `play_set_product_prices`, `play_cancel_product_offer` |
+| `monetization.oneTimeProducts` | One-time products with purchase options and offers | `play_set_product_prices`, `play_set_product_offer_state`, `play_cancel_product_offer` |
 | `monetization.subscriptions` | Subscriptions, their base plans, and offers | `play_set_base_plan_prices`, `play_set_base_plan_state`, `play_set_offer_state`, `play_delete_subscription_offer` |
 
 `play_products` reads the first two and tags every row with its source.
@@ -507,11 +512,11 @@ preview if the option disappears, its kind or the regions version changes,
 or any requested price or currency changes, even one that matched at preview.
 
 Only the selected prices change. Other options, availability and defaults
-for future regions stay intact. Price changes and pre-order cancellations
-share a lock for the same package and product across processes using one
-state directory, even for different options. Avoid concurrent edits from
-Play Console, external tools or a different state directory. They can race
-the final read and write.
+for future regions stay intact. Price changes, offer state changes and
+pre-order cancellations share a lock for the same package and product across
+processes using one state directory, even for different options. Avoid
+concurrent edits from Play Console, external tools or a different state
+directory. They can race the final read and write.
 
 **One-time product offers.** Each buy or rent option has its own offers.
 Find the exact option ID with `product get`, then use
@@ -537,6 +542,26 @@ options until no token remains, even if a page is empty. A page with
 `truncated: true` is only part of the inventory, including the final page
 of a multi-page result. Only a complete walk can establish that an offer
 is absent. An unknown parent or a failed page returns an error.
+
+**Changing an offer's state.** Use the [CLI example](#everyday-commands)
+or call `play_set_product_offer_state` with
+`{"product_id":"premium","purchase_option_id":"buy","offer_id":"sale","state":"active"}`.
+Override the configured app with `--package` or `package_name`. Use `active`
+to activate an eligible draft on an active purchase option. A draft pre-order
+must have a future start and the option must allow pre-orders in each
+available region (`AVAILABLE_IF_RELEASED`). Discounted offers and
+game rewards also support deactivation (`inactive`) and reactivation
+(`active`). Rollout rejects cancelled offers, unsupported kinds and requests
+that leave the state unchanged. **Setting a pre-order to `inactive` fails
+and never cancels pending orders.**
+
+Check the full offer path, purchase option state, offer kind, state change,
+schedule and regional terms in the preview. Confirm once with
+`rollout confirm <token>` or call the same MCP tool with `{"confirm":"<token>"}`.
+Rollout rechecks the parent and offer, including pricing and timing, before
+sending `:activate` or `:deactivate` directly to Play. If relevant terms have
+changed, preview again. The parent stays unchanged. Customer availability
+depends on the purchase option, the offer schedule and Play propagation.
 
 **Cancelling a pre-order.** Rollout requires an active pre-order on an active
 purchase option before release. **Play cancels all pending orders associated with that offer.**
