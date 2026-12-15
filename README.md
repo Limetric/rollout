@@ -37,7 +37,7 @@ You (or the agent) apply it on purpose, or it expires.
 
 | Platform | Setup guide | Surface |
 | --- | --- | --- |
-| Google Play | [`docs/play.md`](docs/play.md) | 66 tools — tracks, releases, listings, in-app products and subscriptions, reviews, Android vitals, and the CSV report exports |
+| Google Play | [`docs/play.md`](docs/play.md) | 67 tools — tracks, releases, listings, in-app products and subscriptions, reviews, Android vitals, and the CSV report exports |
 
 The platform registry exists so a second store (App Store Connect is the
 obvious one) is a new file rather than an edit to the shared auth, config, and
@@ -169,8 +169,9 @@ release, validates, and commits, deleting the edit on any failure, so nothing
 is left half-staged. It also reads the track first and touches only the
 release it names, so an in-progress rollout is never dropped by a write that
 didn't mention it. Monetization writes go directly to Play. Irreversible
-operations such as deleting a draft offer on a one-time product or
-subscription, a listing or an image type require a second confirmation.
+operations such as deleting a draft subscription base plan, a draft offer
+on a one-time product or subscription, a listing or an image type require
+a second confirmation.
 So do halting a rollout, completing a production rollout and deactivating
 or deleting a one-time product's purchase option. Deleting a draft option
 with offers requires explicit `--cascade` approval for all its draft offers.
