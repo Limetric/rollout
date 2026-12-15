@@ -557,7 +557,11 @@ Use the [CLI example](#everyday-commands) or call
 Override the configured app with `--package` or `package_name`.
 
 Check the full path, state, pricing phases, timing and regional terms in the
-preview. Confirm with `rollout confirm <first-token>` or call the same MCP
+preview. For percentage and fixed-amount discounts, the preview also shows
+the parent billing period and the base prices used by those phases. A change
+to any of these inputs requires a new preview.
+
+Confirm with `rollout confirm <first-token>` or call the same MCP
 tool with `{"confirm":"<first-token>"}`. This returns a new token. Only
 `rollout confirm <second-token>` or `{"confirm":"<second-token>"}` submits
 the deletion, after Rollout rereads the offer. If it changed, start with a

@@ -63,15 +63,101 @@ func (i deleteSubscriptionOfferIntent) snapshot(ctx context.Context, c *Client, 
 	if fields["state"] != "DRAFT" {
 		return nil, fmt.Errorf("only DRAFT offers can be deleted — %s has state %q", i.path(pkg), offer.State)
 	}
-	if !completeOfferTerms(fields) {
+	var discounts discountRegions
+	if !discounts.collect(fields) {
 		return nil, fmt.Errorf("incomplete phases or regional terms for %s — verify the offer in Play Console", i.path(pkg))
 	}
-	return json.Marshal(fields)
+	if len(discounts.regions) == 0 && !discounts.other {
+		return json.Marshal(fields)
+	}
+	basis, err := discounts.prices(ctx, c, pkg, i.ProductID, i.BasePlanID)
+	if err != nil {
+		return nil, fmt.Errorf("verify base-plan prices for %s — check the subscription in Play Console: %w", i.path(pkg), err)
+	}
+	return json.Marshal(map[string]any{"offer": fields, "basePlanDiscountBasis": basis})
+}
+
+type discountRegions struct {
+	regions map[string]bool
+	other   bool
+}
+
+type discountBasis struct {
+	BillingPeriod string                   `json:"billingPeriodDuration"`
+	Prices        map[string]regionalMoney `json:"regionalPrices,omitempty"`
+	Other         *discountOtherPrices     `json:"otherRegionsConfig,omitempty"`
+}
+
+type discountOtherPrices struct {
+	USD regionalMoney `json:"usdPrice"`
+	EUR regionalMoney `json:"eurPrice"`
+}
+
+// Play prorates both kinds of discount against the parent plan. Capture only
+// the prices used by a phase, so unrelated price edits don't invalidate it.
+func (d discountRegions) prices(ctx context.Context, c *Client, pkg, product, id string) (discountBasis, error) {
+	var sub struct {
+		PackageName string `json:"packageName"`
+		ProductID   string `json:"productId"`
+		Plans       []struct {
+			apiBasePlan
+			Regions []struct {
+				Code  string        `json:"regionCode"`
+				Price regionalMoney `json:"price"`
+			} `json:"regionalConfigs"`
+			Other *discountOtherPrices `json:"otherRegionsConfig"`
+		} `json:"basePlans"`
+	}
+	var basis discountBasis
+	if err := c.do(ctx, http.MethodGet, "applications/"+pkg+"/subscriptions/"+product, nil, nil, &sub); err != nil {
+		return basis, err
+	}
+	if sub.PackageName != pkg || sub.ProductID != product {
+		return basis, fmt.Errorf("mismatched subscription identity")
+	}
+	for _, plan := range sub.Plans {
+		if plan.BasePlanID != id {
+			continue
+		}
+		if basis.BillingPeriod != "" {
+			return basis, fmt.Errorf("duplicate base plan %s", id)
+		}
+		basis.BillingPeriod = normalizeBasePlan(plan.apiBasePlan).BillingPeriod
+		if basis.BillingPeriod == "" {
+			return basis, fmt.Errorf("missing billing period for %s", id)
+		}
+		basis.Prices = make(map[string]regionalMoney)
+		for _, region := range plan.Regions {
+			if !d.regions[region.Code] {
+				continue
+			}
+			if _, exists := basis.Prices[region.Code]; exists || !validQuoteMoney(&region.Price, "", false) {
+				return basis, fmt.Errorf("invalid or duplicate price for %s", region.Code)
+			}
+			basis.Prices[region.Code] = region.Price
+		}
+		for code := range d.regions {
+			if _, ok := basis.Prices[code]; !ok {
+				return basis, fmt.Errorf("missing base price for %s", code)
+			}
+		}
+		if d.other {
+			if plan.Other == nil || !validQuoteMoney(&plan.Other.USD, "USD", false) || !validQuoteMoney(&plan.Other.EUR, "EUR", false) {
+				return basis, fmt.Errorf("missing or invalid USD/EUR prices for new regions")
+			}
+			basis.Other = plan.Other
+		}
+	}
+	if basis.BillingPeriod == "" {
+		return basis, fmt.Errorf("missing base plan %s", id)
+	}
+	return basis, nil
 }
 
 // Each offer phase must describe the price in every configured region.
 // Refuse a partial read even if the same fields are missing on both GETs.
-func completeOfferTerms(fields map[string]any) bool {
+func (d *discountRegions) collect(fields map[string]any) bool {
+	d.regions = make(map[string]bool)
 	regions, _ := fields["regionalConfigs"].([]any)
 	phases, _ := fields["phases"].([]any)
 	if len(regions) == 0 || len(phases) < 1 || len(phases) > 2 {
@@ -91,6 +177,10 @@ func completeOfferTerms(fields map[string]any) bool {
 		duration, _ := phase["duration"].(string)
 		count, _ := phase["recurrenceCount"].(json.Number)
 		repeats, err := count.Int64()
+		other, _ := phase["otherRegionsConfig"].(map[string]any)
+		if other["relativeDiscount"] != nil || other["absoluteDiscounts"] != nil {
+			d.other = true
+		}
 		configs, _ := phase["regionalConfigs"].([]any)
 		if duration == "" || err != nil || repeats < 1 || len(configs) != len(required) {
 			return false
@@ -101,6 +191,9 @@ func completeOfferTerms(fields map[string]any) bool {
 			code, _ := config["regionCode"].(string)
 			if !required[code] || seen[code] || (config["price"] == nil && config["free"] == nil && config["relativeDiscount"] == nil && config["absoluteDiscount"] == nil) {
 				return false
+			}
+			if config["relativeDiscount"] != nil || config["absoluteDiscount"] != nil {
+				d.regions[code] = true
 			}
 			seen[code] = true
 		}

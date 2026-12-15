@@ -354,3 +354,67 @@ func TestSubscriptionStateWritesShareDeletionLock(t *testing.T) {
 		}
 	}
 }
+
+func TestDeleteSubscriptionOfferDiscountInputs(t *testing.T) {
+	const fixed = `"price":{"currencyCode":"INR","units":"49","nanos":1}`
+	const relative = `"relativeDiscount":0.5`
+	const absolute = `"absoluteDiscount":{"currencyCode":"INR","units":"10"}`
+	const other = `"otherRegionsConfig":{"usdPrice":{"currencyCode":"USD","units":"8"},"eurPrice":{"currencyCode":"EUR","units":"7"}},`
+	for _, tc := range []struct {
+		name, discount, otherDiscount, from, to string
+		allow                                   bool
+	}{
+		{"percentage", relative, "", `"149"`, `"199"`, false},
+		{"fixed amount", absolute, "", `"149"`, `"199"`, false},
+		{"period", relative, "", "P1M", "P3M", false},
+		{"missing price", relative, "", `"price":{"currencyCode":"INR"`, `"missing":{"currencyCode":"INR"`, false},
+		{"wrong parent", absolute, "", "premium", "other", false},
+		{"new locations percentage", fixed, relative, `"8"`, `"9"`, false},
+		{"new locations fixed amount", fixed, `"absoluteDiscounts":{"usdPrice":{"currencyCode":"USD","units":"1"},"eurPrice":{"currencyCode":"EUR","units":"1"}}`, `"7"`, `"6"`, false},
+		{"other region", relative, "", "990000000", "500000000", true},
+		{"sibling plan", absolute, "", `"999"`, `"888"`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			isolateState(t)
+			draft := strings.Replace(draftSubscriptionOffer, fixed, tc.discount, 1)
+			parent := pricedSubscription
+			want := `"units":"149"`
+			if tc.otherDiscount != "" {
+				draft = strings.Replace(draft, `"duration":`, `"otherRegionsConfig":{`+tc.otherDiscount+`},"duration":`, 1)
+				parent = strings.Replace(parent, `"autoRenewingBasePlanType":`, other+`"autoRenewingBasePlanType":`, 1)
+				want = `"units":"8"`
+			}
+			var reads atomic.Int32
+			api := newFakePlayAPI(t, func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.Method == "GET" && r.RequestURI == deleteOfferPath:
+					writeJSON(w, 200, draft)
+				case r.Method == "GET" && r.RequestURI == pricedSubscriptionPath:
+					if reads.Add(1) == 1 {
+						writeJSON(w, 200, parent)
+					} else {
+						writeJSON(w, 200, strings.Replace(parent, tc.from, tc.to, 1))
+					}
+				case r.Method == "DELETE" && r.RequestURI == deleteOfferPath:
+					writeJSON(w, 200, "{}")
+				default:
+					t.Errorf("unexpected request %s %s", r.Method, r.RequestURI)
+					w.WriteHeader(400)
+				}
+			})
+			c := newTestClient(t, api)
+			preview, err := runDeleteSubscriptionOffer(t.Context(), c, deleteOfferArgs())
+			if err != nil || !strings.Contains(preview.Preview, want) || strings.Contains(preview.Preview, "999") || strings.Contains(preview.Preview, "990000000") {
+				t.Fatalf("discount preview: %+v, %v", preview, err)
+			}
+			second, err := runConfirm(t.Context(), c, preview.ConfirmToken)
+			if err != nil || len(api.calls()) != 2 {
+				t.Fatalf("first confirmation: %v, %v", err, api.calls())
+			}
+			result, err := runConfirm(t.Context(), c, second.ConfirmToken)
+			if reads.Load() != 2 || result.Applied != tc.allow || api.sawCall("DELETE", deleteOfferPath) != tc.allow || (err == nil) != tc.allow {
+				t.Fatalf("got %+v, %v, %v", result, err, api.calls())
+			}
+		})
+	}
+}
