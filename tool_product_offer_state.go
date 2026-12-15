@@ -52,21 +52,7 @@ func (s productOfferSnapshot) statePreview(path, state string) string {
 	} else {
 		summary.WriteString("Stop offering this promotion for new purchases. Existing purchases remain unchanged.\n")
 	}
-	fmt.Fprintf(&summary, "Schedule: start %s, end %s", orNone(o.StartTime), orNone(o.EndTime))
-	if o.Kind == "pre_order" {
-		fmt.Fprintf(&summary, ", release %s, price behavior %s", o.ReleaseTime, o.PriceChangeBehavior)
-	}
-	if o.Kind == "discounted" || o.Kind == "game_reward" {
-		if o.RedemptionLimit == "" || o.RedemptionLimit == "0" {
-			summary.WriteString(", redemptions: unlimited")
-		} else {
-			fmt.Fprintf(&summary, ", redemption limit %s", o.RedemptionLimit)
-		}
-	}
-	summary.WriteString("\nRegion: purchase option price and availability → offer terms")
-	for _, r := range s.Regions {
-		fmt.Fprintf(&summary, "\n%s: %s %s → %s %s", r.Code, r.Price.String(), r.ParentAvailability, r.Override, r.Availability)
-	}
+	s.appendTerms(&summary)
 	return summary.String()
 }
 

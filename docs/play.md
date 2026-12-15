@@ -183,6 +183,11 @@ rollout confirm <second-token>
 # Quote local prices without changing the catalogue
 rollout play convert-region-prices --price USD:4.99 --format table
 
+# Permanently delete one draft offer from the buy option
+rollout play product offer delete --id premium --purchase-option buy --offer winter
+rollout confirm <first-token>
+rollout confirm <second-token>
+
 # Change the buy price in India and the US, leaving rentals alone
 rollout play product set-prices --id premium --purchase-option buy \
   --price IN:INR:199 --price US:USD:4.99
@@ -337,6 +342,7 @@ Monetization:
 | `play_get_product_offer` | Inspect one offer by product, purchase option and offer ID |
 | `play_set_product_offer_state` | Activate or deactivate one eligible offer on a one-time product |
 | `play_cancel_product_offer` | Cancel an active pre-order before release and all associated pending orders (two confirmations) |
+| `play_delete_product_offer` | Permanently delete one draft offer from a buy or rent option (two confirmations) |
 | `play_subscriptions` | Subscriptions with their base plans and offers inlined |
 | `play_subscription` | One subscription in detail |
 | `play_update_product` | Create or update a managed product (previews per-region price deltas) |
@@ -450,7 +456,7 @@ decides what can write to it.
 | Resource | Holds | Written by |
 | --- | --- | --- |
 | `inappproducts` | Managed products (the original catalogue) | `play_update_product` |
-| `monetization.oneTimeProducts` | One-time products with purchase options and offers | `play_set_product_prices`, `play_set_product_offer_state`, `play_cancel_product_offer` |
+| `monetization.oneTimeProducts` | One-time products with purchase options and offers | `play_set_product_prices`, `play_set_product_offer_state`, `play_cancel_product_offer`, `play_delete_product_offer` |
 | `monetization.subscriptions` | Subscriptions, their base plans, and offers | `play_set_base_plan_prices`, `play_set_base_plan_state`, `play_set_offer_state`, `play_delete_subscription_offer` |
 
 `play_products` reads the first two and tags every row with its source.
@@ -512,8 +518,8 @@ preview if the option disappears, its kind or the regions version changes,
 or any requested price or currency changes, even one that matched at preview.
 
 Only the selected prices change. Other options, availability and defaults
-for future regions stay intact. Price changes, offer state changes and
-pre-order cancellations share a lock for the same package and product across
+for future regions stay intact. Price changes, offer state changes, offer
+deletions and pre-order cancellations share a lock per app and product across
 processes using one state directory, even for different options. Avoid
 concurrent edits from Play Console, external tools or a different state
 directory. They can race the final read and write.
@@ -580,6 +586,26 @@ the parent and offer and rechecks eligibility, timing, state and pricing.
 If those changed, start with a fresh preview. Rollout sends the cancellation
 directly to Play once. Changes can take time to appear. If the result is
 unclear, check the offer with `product offer get` before taking further action.
+
+**Deleting a one-time product offer.** Only a `DRAFT` offer qualifies.
+Deletion permanently removes that offer and leaves the purchase option and
+sibling offers intact. It never deactivates an offer or cancels pending
+orders. For an active pre-order, use the separate `product offer cancel`
+workflow only if you intend to cancel all its pending orders.
+
+Use the [CLI example](#everyday-commands) or call `play_delete_product_offer`
+with `{"product_id":"premium","purchase_option_id":"buy","offer_id":"winter"}`.
+Override the configured app with `--package` or `package_name`. Review the
+package, product, purchase option, offer ID, kind, state, schedule and
+regional terms. The first confirmation returns a second token. Over MCP,
+call the same tool with `{"confirm":"<first-token>"}`, review the warning,
+then call it with `{"confirm":"<second-token>"}`.
+
+At the second confirmation Rollout rechecks the parent, offer and prices
+under the product lock. Any relevant change requires a fresh preview.
+Rollout sends a single `offers:batchDelete` request for exactly one offer
+directly to Play. The deletion can take time to appear. If the result is
+unclear, check the offer in Play before taking further action.
 
 **Subscriptions.** A subscription is three levels deep — subscription → base
 plan → offer — and only the first two arrive together. Offers are fetched
