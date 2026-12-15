@@ -175,6 +175,8 @@ type fetchOptions struct {
 	maxBytes int64
 	// A destructive delete must have a definitive acknowledgement.
 	expectEmptyDelete bool
+	// A pending or partial response cannot confirm a completed action.
+	requireOK bool
 }
 
 // fetch issues one request under the retry policy and returns the raw response
@@ -240,6 +242,9 @@ func (c *Client) fetch(ctx context.Context, rawURL, method string, query url.Val
 				}
 			}
 			return nil, apiErr
+		}
+		if opts.requireOK && resp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("unexpected HTTP %d for %s", resp.StatusCode, method)
 		}
 		if opts.expectEmptyDelete && resp.StatusCode != http.StatusNoContent {
 			var ack map[string]json.RawMessage
