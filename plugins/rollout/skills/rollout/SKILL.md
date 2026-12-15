@@ -72,7 +72,8 @@ Re-running the original command with `--confirm <token>` works too. Tokens last
 
 **Destructive operations return a second token that must be confirmed once
 more**: halting a rollout, completing a production rollout, deleting a store
-listing, deleting a whole image type, deactivating a subscription base plan,
+listing, deleting a whole image type, deactivating a subscription base plan
+or a one-time product purchase option,
 deleting a draft offer on a subscription or one-time product, cancelling a
 pre-order offer, revoking a grant, and removing a user.
 Get the user's approval for each confirmation.
@@ -177,6 +178,7 @@ rollout play convert-region-prices --price USD:4.99 --format table
 
 rollout play product set --sku coins_100 --from-file product.json
 rollout play product set-prices --id premium --purchase-option buy --price IN:INR:199
+rollout play product purchase-option set-state --id premium --purchase-option weekend --state inactive
 rollout play subscription base-plan set-prices --id premium --base-plan monthly --price IN:INR:199
 rollout play subscription base-plan set-state --id premium --base-plan monthly --state inactive
 rollout play subscription offer set-state --id premium --base-plan monthly --offer intro --state active
@@ -213,6 +215,14 @@ misleading:
   terms. Confirm twice with distinct tokens. If the parent, offer or
   pricing changes, preview again. Never substitute pre-order cancellation
   for deletion.
+- **`product purchase-option set-state` affects every offer under the option.**
+  Check the complete offer list and the buy or rent kind. Configure any
+  planned pre-order before activating a draft buy option. Activating without
+  one permanently prevents adding a pre-order to that option. Activation takes
+  one confirmation. Deactivation takes two and stops new purchases through
+  that option. An active pre-order blocks deactivation. Never cancel it
+  automatically. A migrated `INACTIVE_PUBLISHED` option remains visible to
+  older clients but cannot be purchased. Request only `active` or `inactive`.
 - **`product set-prices` targets one existing one-time product option.**
   Use `product get --id ID` to check the option ID, regional prices and
   availability. Always pass `--purchase-option`, even for a single option.
@@ -313,7 +323,8 @@ Every command below is `rollout play <command>`; the shared ones (`confirm`,
 `release halt`, `release resume`, `release complete`, `promote`, `testers set`,
 `countries set`, `deobfuscation upload`, `listing set`, `listing delete`,
 `listing sync`, `images upload`, `images delete`, `details set`,
-`product set`, `product set-prices`, `product offer set-state`, `product offer cancel`,
+`product set`, `product set-prices`, `product purchase-option set-state`,
+`product offer set-state`, `product offer cancel`,
 `product offer delete`, `subscription base-plan set-prices`, `subscription base-plan set-state`,
 `subscription offer set-state`, `subscription offer delete`, `review reply`, `internal-share`,
 `device-tiers create`, `data-safety set`, `user invite`, `user grant`,

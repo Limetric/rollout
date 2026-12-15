@@ -167,6 +167,11 @@ rollout play subscriptions --format table
 # Inspect one product's buy and rent options before changing prices
 rollout play product get --id premium --format json
 
+# Deactivate one purchase option after checking its offers
+rollout play product purchase-option set-state --id premium --purchase-option weekend --state inactive
+rollout confirm <first-token>
+rollout confirm <second-token>
+
 # List offers for the buy option and inspect one by ID
 rollout play product offers --id premium --purchase-option buy --format table
 rollout play product offer get --id premium --purchase-option buy --offer sale
@@ -347,6 +352,7 @@ Monetization:
 | `play_subscription` | One subscription in detail |
 | `play_update_product` | Create or update a managed product (previews per-region price deltas) |
 | `play_set_product_prices` | Preview and change regional prices for one buy or rent option on a one-time product |
+| `play_set_purchase_option_state` | Activate or deactivate one buy or rent option (two confirmations to deactivate) |
 | `play_set_base_plan_prices` | Preview and change local prices in selected regions of one base plan |
 | `play_set_base_plan_state` | Activate or deactivate a base plan (two confirmations to deactivate) |
 | `play_set_offer_state` | Activate or deactivate a subscription offer |
@@ -456,7 +462,7 @@ decides what can write to it.
 | Resource | Holds | Written by |
 | --- | --- | --- |
 | `inappproducts` | Managed products (the original catalogue) | `play_update_product` |
-| `monetization.oneTimeProducts` | One-time products with purchase options and offers | `play_set_product_prices`, `play_set_product_offer_state`, `play_cancel_product_offer`, `play_delete_product_offer` |
+| `monetization.oneTimeProducts` | One-time products with purchase options and offers | `play_set_product_prices`, `play_set_purchase_option_state`, `play_set_product_offer_state`, `play_cancel_product_offer`, `play_delete_product_offer` |
 | `monetization.subscriptions` | Subscriptions, their base plans, and offers | `play_set_base_plan_prices`, `play_set_base_plan_state`, `play_set_offer_state`, `play_delete_subscription_offer` |
 
 `play_products` reads the first two and tags every row with its source.
@@ -518,11 +524,41 @@ preview if the option disappears, its kind or the regions version changes,
 or any requested price or currency changes, even one that matched at preview.
 
 Only the selected prices change. Other options, availability and defaults
-for future regions stay intact. Price changes, offer state changes, offer
-deletions and pre-order cancellations share a lock per app and product across
+for future regions stay intact. Changes to purchase options, prices and
+offers share a lock per app and product across
 processes using one state directory, even for different options. Avoid
 concurrent edits from Play Console, external tools or a different state
 directory. They can race the final read and write.
+
+**Changing a purchase option's state.** Use the [CLI example](#everyday-commands)
+or call `play_set_purchase_option_state` with
+`{"product_id":"premium","purchase_option_id":"weekend","state":"inactive"}`.
+Override the configured app with `--package` or `package_name`.
+
+- `active` activates a `DRAFT`, `INACTIVE` or `INACTIVE_PUBLISHED` option.
+  Confirm once. Regional availability and offer schedules still apply.
+  If you plan to offer pre-orders, configure one before first activating a
+  draft buy option. [Play prevents adding a pre-order later](https://support.google.com/googleplay/android-developer/answer/16430488?hl=en)
+  if you activate without one. Even after deactivation, you would need a
+  new one-time product and purchase option.
+- `inactive` stops new purchases through an `ACTIVE` option and its offers.
+  Confirm twice. An active pre-order blocks deactivation. Rollout never
+  cancels it automatically.
+
+On a buy option, `legacyCompatible` means older Play Billing Library clients
+can use that option. For an automatically migrated option in
+[`INACTIVE_PUBLISHED`](https://developers.google.com/android-publisher/api-ref/rest/v3/monetization.onetimeproducts#State),
+the library still exposes the offer for compatibility, but users cannot buy
+it. You cannot request that state.
+
+Review the app, product, option ID, buy or rent kind, state change and every
+affected offer. Rollout requires a complete offer list. Confirm with
+`rollout confirm <token>` or call the same MCP tool with `{"confirm":"<token>"}`.
+For deactivation, review the warning and repeat with the new token.
+At final confirmation Rollout rechecks the option and its offers under
+the product lock. If the state, kind or affected offers changed, preview
+again. Rollout submits one action directly to Play. Changes can take time
+to reach customers.
 
 **One-time product offers.** Each buy or rent option has its own offers.
 Find the exact option ID with `product get`, then use

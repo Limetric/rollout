@@ -56,23 +56,9 @@ func (i productOfferIntent) snapshot(ctx context.Context, c *Client, pkg, action
 	if err != nil {
 		return out, err
 	}
-	// Compare only this purchase option, not sibling options or product listings.
-	// Preserve unmodeled terms and exact numbers, ignoring JSON key ordering.
-	raw, _ := decodeRow(product.Raw)
-	fields, _ := raw.(map[string]any)
-	options, _ := fields["purchaseOptions"].([]any)
-	var parent map[string]any
-	for _, item := range options {
-		opt, _ := item.(map[string]any)
-		if opt["purchaseOptionId"] == i.PurchaseOptionID {
-			if parent != nil {
-				return out, fmt.Errorf("duplicate purchase option — check Play Console")
-			}
-			parent = opt
-		}
-	}
-	if fields["packageName"] != pkg || parent == nil || (parent["buyOption"] == nil) == (parent["rentOption"] == nil) {
-		return out, fmt.Errorf("expected a matching purchase option — check rollout play product get")
+	parent, version, err := selectedPurchaseOption(product.Raw, pkg, i.ProductID, i.PurchaseOptionID)
+	if err != nil {
+		return out, err
 	}
 	parentState, _ := parent["state"].(string)
 	switch parentState {
@@ -93,7 +79,7 @@ func (i productOfferIntent) snapshot(ctx context.Context, c *Client, pkg, action
 		return out, err
 	}
 	data, _ := decodeRow(offer.Raw)
-	encoded, err := json.Marshal([]any{data, parent, fields["regionsVersion"]})
+	encoded, err := json.Marshal([]any{data, parent, version})
 	if err != nil {
 		return out, err
 	}
@@ -239,4 +225,26 @@ func (s productOfferSnapshot) appendTerms(summary *strings.Builder) {
 	for _, r := range s.Regions {
 		fmt.Fprintf(summary, "\n%s: %s %s → %s %s", r.Code, r.Price.String(), r.ParentAvailability, r.Override, r.Availability)
 	}
+}
+
+func selectedPurchaseOption(product json.RawMessage, pkg, productID, optionID string) (map[string]any, any, error) {
+	// Compare only this purchase option, not sibling options or product listings.
+	// Preserve unmodeled terms and exact numbers, ignoring JSON key ordering.
+	raw, _ := decodeRow(product)
+	fields, _ := raw.(map[string]any)
+	options, _ := fields["purchaseOptions"].([]any)
+	var parent map[string]any
+	for _, item := range options {
+		opt, _ := item.(map[string]any)
+		if opt["purchaseOptionId"] == optionID {
+			if parent != nil {
+				return nil, nil, fmt.Errorf("duplicate purchase option — check Play Console")
+			}
+			parent = opt
+		}
+	}
+	if fields["packageName"] != pkg || fields["productId"] != productID || parent == nil || (parent["buyOption"] == nil) == (parent["rentOption"] == nil) {
+		return nil, nil, fmt.Errorf("expected a matching purchase option — check rollout play product get")
+	}
+	return parent, fields["regionsVersion"], nil
 }

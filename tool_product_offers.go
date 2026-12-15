@@ -104,7 +104,11 @@ func (a ProductOffersArgs) resolve(c *Client) (ProductOffersArgs, error) {
 }
 
 func (a ProductOffersArgs) path() string {
-	return fmt.Sprintf("applications/%s/oneTimeProducts/%s/purchaseOptions/%s/offers", a.PackageName, a.ProductID, a.PurchaseOptionID)
+	return a.optionPath() + "/offers"
+}
+
+func (a ProductOffersArgs) optionPath() string {
+	return fmt.Sprintf("applications/%s/oneTimeProducts/%s/purchaseOptions/%s", a.PackageName, a.ProductID, a.PurchaseOptionID)
 }
 
 type offerTerms struct {
@@ -180,6 +184,31 @@ func (c *Client) listProductOffers(ctx context.Context, args productOfferPageArg
 	if err != nil {
 		return ProductOffersResult{}, err
 	}
+	args.ProductOffersArgs = parent
+	out, err := c.readOfferPages(ctx, args, singlePage)
+	if err != nil {
+		return ProductOffersResult{}, err
+	}
+	// An empty collection alone doesn't establish that the parent exists.
+	if !out.Truncated && len(out.Offers) == 0 {
+		product, err := runGetProduct(ctx, c, GetProductArgs{PackageName: parent.PackageName, ProductID: parent.ProductID})
+		if err != nil {
+			return ProductOffersResult{}, fmt.Errorf("verify empty offer list: %w", err)
+		}
+		for _, option := range product.PurchaseOptions {
+			if option.PurchaseOptionID == parent.PurchaseOptionID {
+				return out, nil
+			}
+		}
+		return ProductOffersResult{}, fmt.Errorf("unknown purchase option %s on %s — check rollout play product get", parent.PurchaseOptionID, parent.ProductID)
+	}
+	return out, nil
+}
+
+// A write that already verified the parent can use an empty collection
+// directly, avoiding a second product read from a different point in time.
+func (c *Client) readOfferPages(ctx context.Context, args productOfferPageArgs, singlePage bool) (ProductOffersResult, error) {
+	parent := args.ProductOffersArgs
 	summary := singlePage && !args.IncludeDetails && !args.IncludeRaw
 	out := ProductOffersResult{
 		PackageName: parent.PackageName, ProductID: parent.ProductID, PurchaseOptionID: parent.PurchaseOptionID,
@@ -199,9 +228,15 @@ func (c *Client) listProductOffers(ctx context.Context, args productOfferPageArg
 		if token != "" {
 			query.Set("pageToken", token)
 		}
-		var page *productOfferPage
-		if err := c.do(ctx, http.MethodGet, parent.path(), query, nil, &page); err != nil {
+		data, err := c.fetch(ctx, c.cfg.BaseURL+"/"+publisherAPIPath+"/"+parent.path(), http.MethodGet, query, nil, fetchOptions{
+			client: c.http, policy: retryIdempotent, accept: "application/json", requireOK: true,
+		})
+		if err != nil {
 			return "", false, fmt.Errorf("list offers for %s/%s: %w", parent.ProductID, parent.PurchaseOptionID, err)
+		}
+		var page *productOfferPage
+		if err := json.Unmarshal(data, &page); err != nil {
+			return "", false, fmt.Errorf("decode offer page: %w", err)
 		}
 		if page == nil {
 			return "", false, fmt.Errorf("missing offer page — retry the offer list")
@@ -233,19 +268,6 @@ func (c *Client) listProductOffers(ctx context.Context, args productOfferPageArg
 		return ProductOffersResult{}, toolError("product_offers", err)
 	}
 	out.Truncated = truncated || args.PageToken != "" || out.NextPageToken != ""
-	// An empty collection alone doesn't establish that the parent exists.
-	if !out.Truncated && len(out.Offers) == 0 {
-		product, err := runGetProduct(ctx, c, GetProductArgs{PackageName: parent.PackageName, ProductID: parent.ProductID})
-		if err != nil {
-			return ProductOffersResult{}, fmt.Errorf("verify empty offer list: %w", err)
-		}
-		for _, option := range product.PurchaseOptions {
-			if option.PurchaseOptionID == parent.PurchaseOptionID {
-				return out, nil
-			}
-		}
-		return ProductOffersResult{}, fmt.Errorf("unknown purchase option %s on %s — check rollout play product get", parent.PurchaseOptionID, parent.ProductID)
-	}
 	return out, nil
 }
 
