@@ -480,3 +480,46 @@ func TestProductOfferMCPInventory(t *testing.T) {
 		t.Fatalf("requests = %v", api.calls())
 	}
 }
+
+func TestDeleteProductMCPBlockers(t *testing.T) {
+	clearPlayEnv(t)
+	var regions, options []string
+	for i := range 180 {
+		code := string([]byte{'A' + byte(i/26), 'A' + byte(i%26)})
+		regions = append(regions, `{"regionCode":"`+code+`","availability":"AVAILABLE","price":{"currencyCode":"USD","units":"5","nanos":1}}`)
+	}
+	for _, id := range []string{"first", "buy-now", "third", "last"} {
+		options = append(options, `{"purchaseOptionId":"`+id+`","state":"ACTIVE","buyOption":{},"regionalPricingAndAvailabilityConfigs":[`+strings.Join(regions, ",")+`]}`)
+	}
+	product := strings.Replace(emptyDeleteProduct, "[]", "["+strings.Join(options, ",")+"]", 1)
+	api := newFakePlayAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" {
+			t.Errorf("unexpected write: %s", r.Method)
+		}
+		switch r.RequestURI {
+		case offerProductPath:
+			writeJSON(w, 200, product)
+		case productOffersPath:
+			writeJSON(w, 200, `{"oneTimeProductOffers":[`+draftDiscount+`]}`)
+		default:
+			writeJSON(w, 200, `{}`)
+		}
+	})
+	t.Setenv("PLAY_API_BASE_URL", api.URL)
+	t.Setenv("PLAY_PACKAGE_NAME", "com.example.app")
+	original := configPath
+	configPath = writeConfig(t, "")
+	t.Cleanup(func() { configPath = original })
+	cs := connectTestMCP(t, func(ctx context.Context, server *mcp.Server) error {
+		return registerPlatformsOn(ctx, server, []*Platform{playPlatform})
+	})
+	res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "play_delete_product", Arguments: map[string]any{"product_id": "premium"}})
+	if err != nil || !res.IsError || len(api.calls()) != 5 {
+		t.Fatalf("expected blocked deletion after inventory: %v, %v", err, api.calls())
+	}
+	msg := res.Content[0].(*mcp.TextContent).Text
+	t.Logf("error bytes %d, blocker offset %d", len(msg), strings.Index(msg, "early"))
+	if len(msg) > 1000 || !strings.Contains(msg, "buy-now") || !strings.Contains(msg, "early") || !strings.Contains(msg, "DRAFT") || strings.Contains(msg, "USD") || !strings.Contains(msg, "play_get_product_offer") {
+		t.Fatal("missing or oversized blocker report")
+	}
+}

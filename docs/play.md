@@ -203,6 +203,11 @@ rollout play product set-prices --id premium --purchase-option buy \
   --price IN:INR:199 --price US:USD:4.99
 rollout confirm <token>
 
+# Permanently delete a one-time product and all its purchase options
+rollout play product delete --id premium
+rollout confirm <first-token>
+rollout confirm <second-token>
+
 # Change the monthly price in India and Germany
 rollout play subscription base-plan set-prices --id premium --base-plan monthly \
   --price IN:INR:199 --price DE:EUR:4.99
@@ -348,6 +353,7 @@ Monetization:
 | `play_products` | In-app products: legacy managed products and one-time products, merged |
 | `play_convert_region_prices` | Quote local prices, tax amounts and other-region defaults from one source price |
 | `play_get_product` | Inspect a one-time product by ID, including all purchase options and regional prices |
+| `play_delete_product` | Permanently delete a one-time product and all its purchase options (two confirmations, no offers allowed) |
 | `play_product_offers` | List offers for one buy or rent option on a one-time product |
 | `play_get_product_offer` | Inspect one offer by product, purchase option and offer ID |
 | `play_set_product_offer_state` | Activate or deactivate one eligible offer on a one-time product |
@@ -468,7 +474,7 @@ decides what can write to it.
 | Resource | Holds | Written by |
 | --- | --- | --- |
 | `inappproducts` | Managed products (the original catalogue) | `play_update_product` |
-| `monetization.oneTimeProducts` | One-time products with purchase options and offers | `play_set_product_prices`, `play_set_purchase_option_state`, `play_delete_purchase_option`, `play_set_product_offer_state`, `play_cancel_product_offer`, `play_delete_product_offer` |
+| `monetization.oneTimeProducts` | One-time products with purchase options and offers | `play_delete_product`, `play_set_product_prices`, `play_set_purchase_option_state`, `play_delete_purchase_option`, `play_set_product_offer_state`, `play_cancel_product_offer`, `play_delete_product_offer` |
 | `monetization.subscriptions` | Subscriptions, their base plans, and offers | `play_set_base_plan_prices`, `play_set_base_plan_state`, `play_set_offer_state`, `play_delete_subscription_offer` |
 
 `play_products` reads the first two and tags every row with its source.
@@ -530,11 +536,37 @@ preview if the option disappears, its kind or the regions version changes,
 or any requested price or currency changes, even one that matched at preview.
 
 Only the selected prices change. Other options, availability and defaults
-for future regions stay intact. Changes to purchase options, prices and
-offers share a lock per app and product across
-processes using one state directory, even for different options. Avoid
+for future regions stay intact. Product deletion and changes to purchase
+options, prices and offers share a lock per app and product across processes
+using one state directory, even for different options. Avoid
 concurrent edits from Play Console, external tools or a different state
 directory. They can race the final read and write.
+
+**Deleting a one-time product.** `rollout play product delete --id premium`
+or `play_delete_product` with `{"product_id":"premium"}` previews permanent
+removal of the modern product, its listings, settings and **all purchase
+options**. Legacy managed products are excluded. Check the configured app
+or override it with `--package` or `package_name`. [Play's catalogue rules](https://support.google.com/googleplay/android-developer/answer/16431770?hl=en)
+prevent reuse of the deleted product ID. Play also blocks deletion while
+the product is part of an ongoing campaign or experiment.
+
+Rollout checks every purchase option and every page of its offers. An
+incomplete inventory or **any offer**, even a draft, blocks deletion.
+The error groups offer IDs and states by purchase option. Inspect terms
+and regional coverage with `product offer get` or `play_get_product_offer`.
+Handle any
+eligible offers separately, then preview again. Product deletion has no
+force or cascade option and never cancels pre-orders. Blocking
+`delete_purchase_option` also prevents deleting a product with options.
+
+Review the package, product, listings, settings, option IDs, states, prices
+and regional coverage. Confirm twice with distinct tokens as shown in the
+[CLI example](#everyday-commands). Over MCP, call the same tool with
+`{"confirm":"<first-token>"}`, review the warning, then call it with
+`{"confirm":"<second-token>"}`. Only the second confirmation can submit
+the deletion. Rollout rechecks the full inventory under the product lock
+and requires a new preview if it changed. Pause external edits during this
+check and the single delete request to Play. Changes can take time to appear.
 
 **Changing a purchase option's state.** Use the [CLI example](#everyday-commands)
 or call `play_set_purchase_option_state` with
