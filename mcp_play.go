@@ -90,6 +90,10 @@ func registerPlayTools(ctx context.Context, reg *toolRegistrar) error {
 		"List offer IDs, kinds, states and region counts for one purchase option. Follow next_page_token until absent. Use play_get_product_offer for regional terms.",
 		runProductOfferPage)
 
+	addTool(reg, client, "delete_product_offer",
+		"Permanently delete one draft one-time product offer after two confirmations. Leaves the purchase option and sibling offers unchanged. Cannot cancel active pre-orders.",
+		runDeleteProductOffer)
+
 	addTool(reg, client, "set_product_offer_state",
 		"Activate or deactivate one discounted or game reward offer, or activate a draft pre-order. Preview the terms and confirm once. This never cancels a pre-order.",
 		runSetProductOfferState)

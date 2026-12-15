@@ -249,6 +249,13 @@ func (c *Client) listProductOffers(ctx context.Context, args productOfferPageArg
 	return out, nil
 }
 
+func (parent ProductOffersArgs) singleOfferRequest(offerID string) map[string][]map[string]string {
+	return map[string][]map[string]string{"requests": {{
+		"packageName": parent.PackageName, "productId": parent.ProductID,
+		"purchaseOptionId": parent.PurchaseOptionID, "offerId": offerID,
+	}}}
+}
+
 func runGetProductOffer(ctx context.Context, c *Client, args GetProductOfferArgs) (ProductOffer, error) {
 	parent, err := args.ProductOffersArgs.resolve(c)
 	if err != nil {
@@ -257,10 +264,7 @@ func runGetProductOffer(ctx context.Context, c *Client, args GetProductOfferArgs
 	if !optionOrOfferID.MatchString(args.OfferID) {
 		return ProductOffer{}, fmt.Errorf("invalid offer_id — pass --offer from rollout play product offers")
 	}
-	body := map[string][]map[string]string{"requests": {{
-		"packageName": parent.PackageName, "productId": parent.ProductID,
-		"purchaseOptionId": parent.PurchaseOptionID, "offerId": args.OfferID,
-	}}}
+	body := parent.singleOfferRequest(args.OfferID)
 	var page productOfferPage
 	if err := c.do(ctx, http.MethodPost, parent.path()+":batchGet", nil, body, &page); err != nil {
 		return ProductOffer{}, toolError("get_product_offer", err)
