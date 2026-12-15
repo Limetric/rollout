@@ -139,7 +139,7 @@ func TestDeletePurchaseOption(t *testing.T) {
 	}{
 		{"no offers", "", draft, false, false, 200, "{}", []string{"DRAFT buy", "No dependent offers"}},
 		{"cascade without offers", "", rent, true, false, 204, "", []string{"DRAFT rent", "No dependent offers"}},
-		{"two dependent offers", "com.other.app", draft, true, true, 200, "{}", []string{"all 2 dependent offers", "DRAFT discounted offer early", "0.2", "DRAFT game_reward offer bonus", "free", "after the final check"}},
+		{"two dependent offers", "com.other.app", draft, true, true, 200, "{}", []string{"every dependent offer (2 total)", "DRAFT discounted offer early", "0.2", "DRAFT game_reward offer bonus", "free", "after the final check"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			isolateState(t)
