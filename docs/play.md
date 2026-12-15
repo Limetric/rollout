@@ -12,6 +12,7 @@ Everything `rollout` does with Google Play, and what you need to set up first.
 - [Tool coverage](#tool-coverage)
 - [CSV report exports](#csv-report-exports)
 - [Release semantics](#release-semantics)
+- [Monetization semantics](#monetization-semantics)
 - [Guard rails](#guard-rails)
 - [Troubleshooting](#troubleshooting)
 - [Running the integration suite](#running-the-integration-suite)
@@ -163,6 +164,11 @@ rollout confirm <second-token>
 rollout play products --format table
 rollout play subscriptions --format table
 
+# Change the monthly price in India and Germany
+rollout play subscription base-plan set-prices --id premium --base-plan monthly \
+  --price IN:INR:199 --price DE:EUR:4.99
+rollout confirm <token>
+
 # Retire a price point: stops new subscribers, keeps existing ones
 rollout play subscription base-plan set-state --id premium --base-plan monthly --state inactive
 rollout confirm <token>
@@ -299,6 +305,7 @@ Monetization:
 | `play_subscriptions` | Subscriptions with their base plans and offers inlined |
 | `play_subscription` | One subscription in detail |
 | `play_update_product` | Create or update a managed product (previews per-region price deltas) |
+| `play_set_base_plan_prices` | Preview and change local prices in selected regions of one base plan |
 | `play_set_base_plan_state` | Activate or deactivate a base plan (two confirmations to deactivate) |
 | `play_set_offer_state` | Activate or deactivate a subscription offer |
 
@@ -407,7 +414,7 @@ decides what can write to it.
 | --- | --- | --- |
 | `inappproducts` | Managed products (the original catalogue) | `play_update_product` |
 | `monetization.oneTimeProducts` | One-time products with purchase options | read-only here |
-| `monetization.subscriptions` | Subscriptions, their base plans, and offers | `play_set_base_plan_state`, `play_set_offer_state` |
+| `monetization.subscriptions` | Subscriptions, their base plans, and offers | `play_set_base_plan_prices`, `play_set_base_plan_state`, `play_set_offer_state` |
 
 `play_products` reads the first two and tags every row with its source.
 Subscriptions are deliberately absent from it: Google's guidance is that
@@ -419,7 +426,21 @@ only the first two arrive together. Offers are fetched separately, but in one
 call for the whole app rather than one per base plan, so inlining them costs a
 single extra request.
 
-Three rules worth knowing before a write:
+For regional prices, pass one `--price REGION:CURRENCY:AMOUNT` per region.
+Use the region's existing currency and a positive decimal amount with up to
+nine fractional digits. Over MCP, call `play_set_base_plan_prices` with
+`{"product_id":"premium","base_plan_id":"monthly","prices":["IN:INR:199","DE:EUR:4.99"]}`.
+Both interfaces use the configured app unless you supply `--package` or
+`package_name`.
+
+The preview shows the old and new prices for each change. Unknown regions
+and currency mismatches block the whole request. If all prices already match,
+there's nothing to confirm. Confirmation reads the subscription again and
+requires a fresh preview if a requested price changed. Other regions, other
+base plans and availability settings stay intact. This operation leaves
+legacy subscribers on their existing prices.
+
+Three more rules worth knowing before a write:
 
 - **Deactivating stops new subscribers, not existing ones.** Everybody already
   on a base plan keeps their subscription and keeps being billed. Deactivating a
