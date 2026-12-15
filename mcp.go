@@ -95,7 +95,15 @@ func addTool[C, A, R any](reg *toolRegistrar, client C, name, desc string, handl
 			if err != nil {
 				return nil, nil, err
 			}
-			text, _ := json.MarshalIndent(result, "", "  ")
+			var text []byte
+			if custom, ok := any(result).(interface{ mcpText() ([]byte, error) }); ok {
+				text, err = custom.mcpText()
+			} else {
+				text, err = json.MarshalIndent(result, "", "  ")
+			}
+			if err != nil {
+				return nil, nil, fmt.Errorf("encode %s result: %w", name, err)
+			}
 			return &mcp.CallToolResult{
 				Content:           []mcp.Content{&mcp.TextContent{Text: string(text)}},
 				StructuredContent: result,
