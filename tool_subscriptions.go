@@ -305,9 +305,14 @@ func (c *Client) listSubscriptions(ctx context.Context, pkg string, showArchived
 
 // getSubscription reads one subscription.
 func (c *Client) getSubscription(ctx context.Context, pkg, productID string) (Subscription, error) {
-	var raw json.RawMessage
-	if err := c.do(ctx, http.MethodGet, "applications/"+pkg+"/subscriptions/"+productID, nil, nil, &raw); err != nil {
+	raw, err := c.fetch(ctx, c.cfg.BaseURL+"/"+publisherAPIPath+"/applications/"+pkg+"/subscriptions/"+productID, http.MethodGet, nil, nil, fetchOptions{
+		client: c.http, policy: retryIdempotent, accept: "application/json", requireOK: true,
+	})
+	if err != nil {
 		return Subscription{}, err
+	}
+	if !json.Valid(raw) {
+		return Subscription{}, fmt.Errorf("invalid subscription response for %s — check Play Console", productID)
 	}
 	return normalizeSubscription(raw), nil
 }
@@ -325,7 +330,26 @@ func (c *Client) listSubscriptionOffers(ctx context.Context, pkg, productID, bas
 			SubscriptionOffers []json.RawMessage `json:"subscriptionOffers"`
 			pagedResponse
 		}
-		if err := c.do(ctx, http.MethodGet, path, query, nil, &page); err != nil {
+		data, err := c.fetch(ctx, c.cfg.BaseURL+"/"+publisherAPIPath+"/"+path, http.MethodGet, query, nil, fetchOptions{
+			client: c.http, policy: retryIdempotent, accept: "application/json", requireOK: true,
+		})
+		if err != nil {
+			return "", false, err
+		}
+		// A scoped read backs write previews. Only a valid page can establish
+		// that the selected plan has no dependent offers. Play may return {}.
+		if basePlanID != wildcardID {
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(data, &fields); err != nil || fields == nil {
+				return "", false, fmt.Errorf("invalid offer inventory for %s — check Play Console", basePlanID)
+			}
+			for key, value := range fields {
+				if (key != "subscriptionOffers" && key != "nextPageToken") || string(value) == "null" {
+					return "", false, fmt.Errorf("unexpected offer inventory field %q — check Play Console", key)
+				}
+			}
+		}
+		if err := json.Unmarshal(data, &page); err != nil {
 			return "", false, err
 		}
 		for _, raw := range page.SubscriptionOffers {

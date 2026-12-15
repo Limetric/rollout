@@ -73,7 +73,8 @@ Re-running the original command with `--confirm <token>` works too. Tokens last
 **Destructive operations return a second token that must be confirmed once
 more**: halting a rollout, completing a production rollout, deleting a store
 listing, deleting a whole image type, deactivating a subscription base plan
-or a one-time product purchase option, deleting a one-time product or a draft purchase option,
+or a one-time product purchase option, deleting a draft base plan,
+deleting a one-time product or a draft purchase option,
 deleting a draft offer on a subscription or one-time product, cancelling a
 pre-order offer, revoking a grant, and removing a user.
 Get the user's approval for each confirmation.
@@ -183,6 +184,7 @@ rollout play product purchase-option delete --id premium --purchase-option seaso
 rollout play product delete --id premium
 rollout play subscription base-plan set-prices --id premium --base-plan monthly --price IN:INR:199
 rollout play subscription base-plan set-state --id premium --base-plan monthly --state inactive
+rollout play subscription base-plan delete --id premium --base-plan monthly
 rollout play subscription offer set-state --id premium --base-plan monthly --offer intro --state active
 rollout play subscription offer delete --id premium --base-plan monthly --offer trial
 ```
@@ -249,13 +251,18 @@ misleading:
   already on the base plan keeps their subscription and keeps being billed. Say
   this to the user before they confirm — it is the assumption they will have
   wrong. Deactivating a base plan takes **two** confirmations.
+- **`subscription base-plan delete` permanently removes one draft plan.**
+  Check the app, subscription, plan ID, state and regional prices. Any
+  dependent offer or incomplete offer inventory blocks deletion. There is
+  no cascade. Get separate approval before deleting any eligible draft
+  offer. Confirm the plan deletion twice with distinct tokens.
 - **A subscription offer is only live while its base plan is active**, so activating an
   offer under an inactive plan does nothing visible.
 - **`subscription offer delete` permanently removes one draft offer.**
   Verify the app, subscription, base plan, offer ID, phases and regional
   terms. Active and inactive offers are ineligible. Confirm twice with
   distinct tokens. If the offer changed, preview again. Subscription
-  prices, state changes and offer deletions share a local lock. Avoid
+  prices, state changes, base plan and offer deletions share a local lock. Avoid
   concurrent edits from Play Console, other tools or another state directory.
 - **`product set` replaces a legacy managed product's entire price map.** A
   region missing from the JSON file loses its price. The preview lists every
@@ -340,7 +347,8 @@ Every command below is `rollout play <command>`; the shared ones (`confirm`,
 `product purchase-option delete`,
 `product offer set-state`, `product offer cancel`,
 `product offer delete`, `subscription base-plan set-prices`, `subscription base-plan set-state`,
-`subscription offer set-state`, `subscription offer delete`, `review reply`, `internal-share`,
+`subscription base-plan delete`, `subscription offer set-state`, `subscription offer delete`,
+`review reply`, `internal-share`,
 `device-tiers create`, `data-safety set`, `user invite`, `user grant`,
 `user revoke`, `user remove`.
 

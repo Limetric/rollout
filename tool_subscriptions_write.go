@@ -267,9 +267,12 @@ func findBasePlan(sub Subscription, basePlanID string) (BasePlan, error) {
 // listBasePlanOffers reads the offers extending one base plan, in a stable
 // order so a preview reads the same twice.
 func (c *Client) listBasePlanOffers(ctx context.Context, pkg, productID, basePlanID string) ([]SubscriptionOffer, error) {
-	offers, _, err := c.listSubscriptionOffers(ctx, pkg, productID, basePlanID)
+	offers, truncated, err := c.listSubscriptionOffers(ctx, pkg, productID, basePlanID)
 	if err != nil {
 		return nil, err
+	}
+	if truncated {
+		return nil, fmt.Errorf("incomplete offer inventory for %s — check all pages in Play Console", basePlanID)
 	}
 	sort.Slice(offers, func(a, b int) bool { return offers[a].OfferID < offers[b].OfferID })
 	return offers, nil

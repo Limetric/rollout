@@ -218,6 +218,11 @@ rollout play subscription offer delete --id premium --base-plan monthly --offer 
 rollout confirm <first-token>
 rollout confirm <second-token>
 
+# Permanently delete a draft base plan with no offers
+rollout play subscription base-plan delete --id premium --base-plan monthly
+rollout confirm <first-token>
+rollout confirm <second-token>
+
 # Retire a price point: stops new subscribers, keeps existing ones
 rollout play subscription base-plan set-state --id premium --base-plan monthly --state inactive
 rollout confirm <token>
@@ -367,6 +372,7 @@ Monetization:
 | `play_delete_purchase_option` | Delete one draft purchase option (two confirmations, explicit cascade required for draft offers) |
 | `play_set_base_plan_prices` | Preview and change local prices in selected regions of one base plan |
 | `play_set_base_plan_state` | Activate or deactivate a base plan (two confirmations to deactivate) |
+| `play_delete_base_plan` | Permanently delete one draft base plan with no offers (two confirmations) |
 | `play_set_offer_state` | Activate or deactivate a subscription offer |
 | `play_delete_subscription_offer` | Permanently delete one draft subscription offer (two confirmations) |
 
@@ -475,7 +481,7 @@ decides what can write to it.
 | --- | --- | --- |
 | `inappproducts` | Managed products (the original catalogue) | `play_update_product` |
 | `monetization.oneTimeProducts` | One-time products with purchase options and offers | `play_delete_product`, `play_set_product_prices`, `play_set_purchase_option_state`, `play_delete_purchase_option`, `play_set_product_offer_state`, `play_cancel_product_offer`, `play_delete_product_offer` |
-| `monetization.subscriptions` | Subscriptions, their base plans, and offers | `play_set_base_plan_prices`, `play_set_base_plan_state`, `play_set_offer_state`, `play_delete_subscription_offer` |
+| `monetization.subscriptions` | Subscriptions, their base plans, and offers | `play_set_base_plan_prices`, `play_set_base_plan_state`, `play_delete_base_plan`, `play_set_offer_state`, `play_delete_subscription_offer` |
 
 `play_products` reads the first two and tags every row with its source.
 Subscriptions are deliberately absent from it: Google's guidance is that
@@ -744,8 +750,33 @@ tool with `{"confirm":"<first-token>"}`. This returns a new token. Only
 the deletion, after Rollout rereads the offer. If it changed, start with a
 fresh preview. Play may take time to propagate the deletion.
 
-Subscription price changes, state changes and offer deletions share a lock
-per app and subscription across processes using the same state directory.
+**Deleting a subscription base plan.** Only a `DRAFT` base plan with no
+offers can be deleted. Deactivating a plan leaves it `INACTIVE` and
+ineligible. Deletion permanently removes the selected plan and preserves
+the subscription and its other plans. Use the [CLI example](#everyday-commands)
+or call `play_delete_base_plan` with
+`{"product_id":"premium","base_plan_id":"monthly"}`. Override the configured
+app with `--package` or `package_name`.
+
+Rollout checks every page of the plan's offers. An incomplete inventory or
+any offer, including a draft, blocks deletion. Review the reported offer
+IDs and states. For large inventories, inspect the full terms with
+`subscription get` or `play_subscription`. Remove eligible offers separately with
+`subscription offer delete` if intended, then preview again. Base plan
+deletion has no force or cascade option.
+
+Check the package, subscription, plan ID, state and regional prices in the
+preview. Confirm with `rollout confirm <first-token>` or call the same MCP
+tool with `{"confirm":"<first-token>"}`. The first confirmation only returns
+a second token. Review the warning before using `rollout confirm <second-token>`
+or `{"confirm":"<second-token>"}`. Rollout rechecks the plan and all its
+offers under the subscription lock. Any relevant change requires a fresh
+preview. Rollout sends one deletion request directly to Play. Changes can
+take time to appear.
+
+Subscription price changes, state changes, base plan deletions and offer
+deletions share a lock per app and subscription across processes using
+the same state directory.
 Avoid concurrent edits in Play Console, external tools or another state
 directory. They can race the final read and write.
 

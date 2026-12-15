@@ -244,14 +244,18 @@ func (c *Client) applyDeleteSubscriptionOffer(ctx context.Context, p *PendingMut
 	if sha256.Sum256(snapshot) != intent.Digest {
 		return nil, fmt.Errorf("offer %s changed — run a fresh preview", path)
 	}
+	return c.deleteSubscriptionResource(ctx, path)
+}
+
+func (c *Client) deleteSubscriptionResource(ctx context.Context, path string) (*applyOutcome, error) {
 	// A redirect could replay the deletion or turn it into an unrelated GET.
 	client := *c.http
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	_, err = c.fetch(ctx, c.cfg.BaseURL+"/"+publisherAPIPath+"/"+path, http.MethodDelete, nil, nil, fetchOptions{
+	_, err := c.fetch(ctx, c.cfg.BaseURL+"/"+publisherAPIPath+"/"+path, http.MethodDelete, nil, nil, fetchOptions{
 		client: &client, accept: "application/json", policy: retryNever, expectEmptyDelete: true,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("delete %s — check the offer and permissions in Play Console before retrying: %w", path, err)
+		return nil, fmt.Errorf("delete %s — check the target, dependent offers and permissions in Play Console before retrying: %w", path, err)
 	}
 	return &applyOutcome{Detail: "Submitted deletion of " + path + " directly to Play. Changes can take a few hours to propagate."}, nil
 }
