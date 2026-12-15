@@ -42,6 +42,7 @@ const (
 	dispatchPurchaseOptionState     = "purchase_option_state"
 	dispatchProductOfferState       = "product_offer_state"
 	dispatchCancelProductOffer      = "cancel_product_offer"
+	dispatchDeleteSubscription      = "delete_subscription"
 	dispatchDeleteBasePlan          = "delete_base_plan"
 	dispatchDeleteSubscriptionOffer = "delete_subscription_offer"
 	dispatchPlanPrices              = "plan_prices"
@@ -234,7 +235,7 @@ func playApplyNote(dispatch string) string {
 		return "Confirmation submits the state change directly to Play. Changes can take a few hours to propagate."
 	case dispatchCancelProductOffer:
 		return "Two confirmations required. The final confirmation submits cancellation directly to Play. Changes can take a few hours to propagate."
-	case dispatchDeleteBasePlan, dispatchDeleteProduct, dispatchDeletePurchaseOption, dispatchDeleteProductOffer, dispatchDeleteSubscriptionOffer:
+	case dispatchDeleteSubscription, dispatchDeleteBasePlan, dispatchDeleteProduct, dispatchDeletePurchaseOption, dispatchDeleteProductOffer, dispatchDeleteSubscriptionOffer:
 		return "Two confirmations required. The final confirmation submits the deletion directly to Play. Changes can take a few hours to propagate."
 	case dispatchPlanPrices, dispatchProductPrices:
 		return "Confirming submits the price change directly to Play. It can take a few hours to reach all new purchases."
@@ -272,6 +273,8 @@ func (c *Client) applyMutation(ctx context.Context, p *PendingMutation) (*applyO
 		return c.applyCancelProductOffer(ctx, p)
 	case dispatchProductPrices:
 		return c.applyProductPrices(ctx, p)
+	case dispatchDeleteSubscription:
+		return c.applyDeleteSubscription(ctx, p)
 	case dispatchDeleteBasePlan:
 		return c.applyDeleteBasePlan(ctx, p)
 	case dispatchDeleteSubscriptionOffer:

@@ -146,6 +146,10 @@ func registerPlayTools(ctx context.Context, reg *toolRegistrar) error {
 		"Activate or deactivate a subscription's base plan. Deactivating stops new subscribers only — everybody already on the plan keeps their subscription and keeps being billed — and takes two confirmations, because every offer under the base plan goes with it.",
 		runSetBasePlanState)
 
+	addTool(reg, client, "delete_subscription",
+		"Permanently delete a subscription, all listings and draft plans after two confirmations. Requires no offers and no previously published base plan.",
+		runDeleteSubscription)
+
 	addTool(reg, client, "delete_base_plan",
 		"Permanently delete one draft subscription base plan after two confirmations. Dependent offers block deletion and must be reviewed separately.",
 		runDeleteBasePlan)

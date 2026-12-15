@@ -338,7 +338,7 @@ func (c *Client) listSubscriptionOffers(ctx context.Context, pkg, productID, bas
 		}
 		// A scoped read backs write previews. Only a valid page can establish
 		// that the selected plan has no dependent offers. Play may return {}.
-		if basePlanID != wildcardID {
+		if productID != wildcardID {
 			var fields map[string]json.RawMessage
 			if err := json.Unmarshal(data, &fields); err != nil || fields == nil {
 				return "", false, fmt.Errorf("invalid offer inventory for %s — check Play Console", basePlanID)
