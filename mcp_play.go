@@ -138,6 +138,10 @@ func registerPlayTools(ctx context.Context, reg *toolRegistrar) error {
 		"Preview regional prices for one existing buy or rent option of a one-time product. Confirmation rechecks prices and submits directly to Play. Propagation can take a few hours.",
 		runSetProductPrices)
 
+	addTool(reg, client, "migrate_base_plan_prices",
+		"Move existing legacy subscribers to current auto-renewing plan prices. Requires explicit regional cutoffs and price increase modes. Play notifies affected subscribers. Confirm twice.",
+		runMigrateBasePlanPrices)
+
 	addTool(reg, client, "set_base_plan_prices",
 		"Preview and confirm local prices for new purchases, including prepaid top-ups. Rechecks prices before applying. No legacy price migration. Propagation can take a few hours.",
 		runSetBasePlanPrices)

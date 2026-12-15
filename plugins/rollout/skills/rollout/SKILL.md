@@ -73,7 +73,8 @@ Re-running the original command with `--confirm <token>` works too. Tokens last
 **Destructive operations return a second token that must be confirmed once
 more**: halting a rollout, completing a production rollout, deleting a store
 listing, deleting a whole image type, deactivating a subscription base plan
-or a one-time product purchase option, deleting a draft base plan,
+or a one-time product purchase option, migrating legacy renewal prices,
+deleting a draft base plan,
 deleting a subscription, a one-time product or a draft purchase option,
 deleting a draft offer on a subscription or one-time product, cancelling a
 pre-order offer, revoking a grant, and removing a user.
@@ -183,6 +184,7 @@ rollout play product purchase-option set-state --id premium --purchase-option we
 rollout play product purchase-option delete --id premium --purchase-option seasonal
 rollout play product delete --id premium
 rollout play subscription base-plan set-prices --id premium --base-plan monthly --price IN:INR:199
+rollout play subscription base-plan migrate-prices --id premium --base-plan monthly --from-file migrations.json
 rollout play subscription base-plan set-state --id premium --base-plan monthly --state inactive
 rollout play subscription base-plan delete --id premium --base-plan monthly
 rollout play subscription offer set-state --id premium --base-plan monthly --offer intro --state active
@@ -248,6 +250,20 @@ misleading:
   Prepaid top-ups count as new purchases. Prices may take a few hours to
   propagate. For older subscription catalogs, use `--regions-version YYYY/MM`
   to override Play’s current version.
+- **`subscription base-plan migrate-prices` affects existing subscribers.**
+  Use an active or inactive auto-renewing plan. Pass a JSON array with
+  one entry per priced region, for example
+  `[{"regionCode":"US","oldestAllowedPriceVersionTime":"2025-01-01T00:00:00Z","priceIncreaseType":"PRICE_INCREASE_TYPE_OPT_IN"}]`.
+  Never infer the RFC 3339 cutoff or consent mode. Only cohorts strictly
+  before the cutoff move. Show each target price, currency, cutoff, mode
+  and current regions version. Prior prices and subscriber counts are unknown.
+  Play notifies affected subscribers. Decreases apply at next billing,
+  increases after notice. Opt-in requires acceptance to avoid cancellation.
+  `PRICE_INCREASE_TYPE_OPT_OUT` requires a first opt-out increase in Play
+  Console for the app and an in-app notice. Play can fall back to opt-in
+  based on regional, frequency or amount limits. Get two separate approvals.
+  Report acceptance separately from billing completion. If submission is
+  uncertain, check Play Console before any further action.
 - **Deactivating does not cancel anybody.** It stops *new* subscribers. Everyone
   already on the base plan keeps their subscription and keeps being billed. Say
   this to the user before they confirm — it is the assumption they will have
@@ -353,7 +369,8 @@ Every command below is `rollout play <command>`; the shared ones (`confirm`,
 `product set`, `product delete`, `product set-prices`, `product purchase-option set-state`,
 `product purchase-option delete`,
 `product offer set-state`, `product offer cancel`,
-`product offer delete`, `subscription base-plan set-prices`, `subscription base-plan set-state`,
+`product offer delete`, `subscription base-plan set-prices`, `subscription base-plan migrate-prices`,
+`subscription base-plan set-state`,
 `subscription base-plan delete`, `subscription offer set-state`, `subscription offer delete`,
 `subscription delete`,
 `review reply`, `internal-share`,

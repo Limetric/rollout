@@ -13,6 +13,7 @@ Everything `rollout` does with Google Play, and what you need to set up first.
 - [CSV report exports](#csv-report-exports)
 - [Release semantics](#release-semantics)
 - [Monetization semantics](#monetization-semantics)
+  - [Migrating legacy renewal prices](#migrating-legacy-renewal-prices)
 - [Guard rails](#guard-rails)
 - [Troubleshooting](#troubleshooting)
 - [Running the integration suite](#running-the-integration-suite)
@@ -213,6 +214,12 @@ rollout play subscription base-plan set-prices --id premium --base-plan monthly 
   --price IN:INR:199 --price DE:EUR:4.99
 rollout confirm <token>
 
+# Separately migrate selected legacy subscribers to current renewal prices
+rollout play subscription base-plan migrate-prices --id premium --base-plan monthly \
+  --from-file migrations.json
+rollout confirm <first-token>
+rollout confirm <second-token>
+
 # Permanently delete one draft subscription offer
 rollout play subscription offer delete --id premium --base-plan monthly --offer trial
 rollout confirm <first-token>
@@ -377,6 +384,7 @@ Monetization:
 | `play_set_purchase_option_state` | Activate or deactivate one buy or rent option (two confirmations to deactivate) |
 | `play_delete_purchase_option` | Delete one draft purchase option (two confirmations, explicit cascade required for draft offers) |
 | `play_set_base_plan_prices` | Preview and change local prices in selected regions of one base plan |
+| `play_migrate_base_plan_prices` | Move legacy subscriber cohorts to current base plan prices in selected regions (two confirmations) |
 | `play_set_base_plan_state` | Activate or deactivate a base plan (two confirmations to deactivate) |
 | `play_delete_base_plan` | Permanently delete one draft base plan with no offers (two confirmations) |
 | `play_set_offer_state` | Activate or deactivate a subscription offer |
@@ -487,7 +495,7 @@ decides what can write to it.
 | --- | --- | --- |
 | `inappproducts` | Managed products (the original catalogue) | `play_update_product` |
 | `monetization.oneTimeProducts` | One-time products with purchase options and offers | `play_delete_product`, `play_set_product_prices`, `play_set_purchase_option_state`, `play_delete_purchase_option`, `play_set_product_offer_state`, `play_cancel_product_offer`, `play_delete_product_offer` |
-| `monetization.subscriptions` | Subscriptions, their base plans, and offers | `play_delete_subscription`, `play_set_base_plan_prices`, `play_set_base_plan_state`, `play_delete_base_plan`, `play_set_offer_state`, `play_delete_subscription_offer` |
+| `monetization.subscriptions` | Subscriptions, their base plans, and offers | `play_delete_subscription`, `play_set_base_plan_prices`, `play_migrate_base_plan_prices`, `play_set_base_plan_state`, `play_delete_base_plan`, `play_set_offer_state`, `play_delete_subscription_offer` |
 
 `play_products` reads the first two and tags every row with its source.
 Subscriptions are deliberately absent from it: Google's guidance is that
@@ -730,7 +738,8 @@ Confirmation reads the subscription again and
 requires a fresh preview if a requested price changed. Other regions, other
 base plans and availability settings stay intact. New prices can take a few hours to reach
 all purchases, including prepaid top-ups by existing customers. Auto-renewing
-subscribers keep their legacy renewal prices. No price cohorts are migrated.
+subscribers keep their legacy renewal prices. Moving them to current prices
+requires a separate [migration](#migrating-legacy-renewal-prices).
 
 By default, the preview requests a price quote from Play to get the current
 regions version. It discards the quoted amounts. For an older catalog, pass
@@ -807,7 +816,7 @@ plans and offers under the subscription lock. Changes require a fresh
 preview. Rollout sends one request to delete the subscription directly to
 Play. The deletion can take time to appear.
 
-Subscription deletion shares a lock with price changes, state changes
+Subscription deletion shares a lock with price changes, migrations, state changes
 and base plan and offer deletions for the same app and subscription
 across processes using the same state directory.
 Avoid concurrent edits in Play Console, external tools or another state
@@ -845,6 +854,76 @@ only to report that the API will not do it — worse than its absence, because a
 agent has to call it to find that out — so there isn't one.
 `rollout play subscriptions --show-archived` still surfaces subscriptions
 archived before Play withdrew the feature.
+
+### Migrating legacy renewal prices
+
+Use `subscription base-plan migrate-prices` to move existing subscribers to
+one base plan's current regional prices. The catalogue prices stay unchanged.
+Choose an `ACTIVE` or `INACTIVE` auto-renewing plan. Existing subscribers
+can be affected even where the plan is closed to new customers.
+
+For the [CLI example](#everyday-commands), save a JSON array directly in
+`migrations.json`. Include at least one priced region and list each uppercase
+two-letter region code once. Supply an RFC 3339 cutoff with a time zone and an explicit price
+increase mode for every region.
+
+```json
+[
+  {
+    "regionCode": "US",
+    "oldestAllowedPriceVersionTime": "2025-01-01T00:00:00Z",
+    "priceIncreaseType": "PRICE_INCREASE_TYPE_OPT_IN"
+  }
+]
+```
+
+Over MCP, call `play_migrate_base_plan_prices` with the array under
+`regionalPriceMigrations`. Use `--package` or `package_name` to override
+the configured app.
+
+```json
+{
+  "product_id": "premium",
+  "base_plan_id": "monthly",
+  "regionalPriceMigrations": [
+    {
+      "regionCode": "US",
+      "oldestAllowedPriceVersionTime": "2025-01-01T00:00:00Z",
+      "priceIncreaseType": "PRICE_INCREASE_TYPE_OPT_IN"
+    }
+  ]
+}
+```
+
+Only price cohorts **strictly before** the cutoff move. A cohort exactly
+at the cutoff keeps its price. Play notifies affected subscribers. Decreases
+apply at the next billing date. Increases apply at the next billing date
+after the required notice period, subject to the [requested mode](https://developers.google.com/android-publisher/api-ref/rest/v3/RegionalPriceMigrationConfig).
+
+- `PRICE_INCREASE_TYPE_OPT_IN` requires subscribers to accept the increase
+  to avoid cancellation.
+- `PRICE_INCREASE_TYPE_OPT_OUT` allows the increase without acceptance.
+  Initiate the first opt-out increase for each app in Play Console and
+  provide the [required in-app notice](https://developer.android.com/google/play/billing/price-changes).
+  Play can fall back to opt-in if regional, frequency or amount limits
+  prevent opt-out. Rollout sends the exact mode you requested.
+
+Check each region's target amount, currency, cutoff and mode in the
+preview. Prior prices and affected subscriber counts are unknown. Rollout
+uses Play's current regions version without an override. The token stores
+the validated request, so editing the file cannot change a pending migration.
+
+Confirm with `rollout confirm <first-token>`, review the warning and run
+`rollout confirm <second-token>`. Over MCP, call the same tool first with
+`{"confirm":"<first-token>"}` and then with `{"confirm":"<second-token>"}`.
+Only the second confirmation submits the migration. Rollout rechecks the
+plan, prices, currencies and regions version under the subscription lock.
+Changes require a fresh preview. Pause external edits during confirmation.
+
+Rollout submits one [migration request](https://developers.google.com/android-publisher/api-ref/rest/v3/monetization.subscriptions.basePlans/migratePrices)
+directly to Play. Acceptance starts processing. Allow time for propagation,
+notifications and billing. Rollout never retries an uncertain submission.
+If the outcome is unclear, check Play Console before taking further action.
 
 ## Users and permissions
 
