@@ -36,7 +36,8 @@ const (
 	// edit for no reason.
 	dispatchDirect = "direct"
 	// Price changes need a fresh read before the direct PATCH.
-	dispatchPlanPrices = "plan_prices"
+	dispatchPlanPrices    = "plan_prices"
+	dispatchProductPrices = "product_prices"
 	// dispatchUpload uploads an artifact and, unless asked not to, adds it to a
 	// track — both inside one edit, because an artifact uploaded into an edit
 	// that is never committed does not exist.
@@ -221,7 +222,7 @@ func previewPlayWrite(req stagePlayWriteRequest) (WriteResult, error) {
 // exactly the wrong thing to say in the sentence they read before confirming.
 func playApplyNote(dispatch string) string {
 	switch dispatch {
-	case dispatchPlanPrices:
+	case dispatchPlanPrices, dispatchProductPrices:
 		return "Confirming submits the price change directly to Play. It can take a few hours to reach all new purchases."
 	case dispatchDirect:
 		return "This resource is not edit-scoped: confirming sends the change straight to Play, where it takes effect immediately."
@@ -243,6 +244,8 @@ func (c *Client) applyMutation(ctx context.Context, p *PendingMutation) (*applyO
 	switch p.Dispatch {
 	case dispatchTrack:
 		return c.applyTrackWrite(ctx, p)
+	case dispatchProductPrices:
+		return c.applyProductPrices(ctx, p)
 	case dispatchPlanPrices:
 		return c.applyPlanPrices(ctx, p)
 	case dispatchDirect:

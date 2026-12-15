@@ -2,18 +2,12 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
-	"path/filepath"
-	"regexp"
-	"strconv"
 	"strings"
-	"time"
 
-	"github.com/gofrs/flock"
 	"github.com/spf13/cobra"
 )
 
@@ -26,60 +20,11 @@ type SetBasePlanPricesArgs struct {
 	Confirm        string   `json:"confirm,omitempty" jsonschema:"confirm token from a previous preview; omit to preview"`
 }
 
-// Play Money stores whole units as an int64 string and fractions as billionths.
-// Keep both exact through parsing, preview, token persistence and PATCH.
-type planMoney struct {
-	Currency string `json:"currencyCode"`
-	Units    int64  `json:"units,string"`
-	Nanos    int32  `json:"nanos"`
-}
-
-func (m planMoney) String() string {
-	amount := fmt.Sprintf("%s %d", m.Currency, m.Units)
-	if m.Nanos == 0 {
-		return amount
-	}
-	return amount + strings.TrimRight(fmt.Sprintf(".%09d", m.Nanos), "0")
-}
-
-type regionPriceChange struct {
-	Region        string
-	Before, After planMoney
-}
-
 type planPriceIntent struct {
 	ProductID, BasePlanID string
 	RegionsVersion        string
 	Prepaid               bool
 	Prices                []regionPriceChange
-}
-
-var planPricePattern = regexp.MustCompile(`^([A-Z]{2}):([A-Z]{3}):([0-9]+)(?:\.([0-9]{1,9}))?$`)
-
-func parsePlanPrices(entries []string) ([]regionPriceChange, error) {
-	if len(entries) == 0 {
-		return nil, fmt.Errorf("pass at least one --price REGION:CURRENCY:AMOUNT, e.g. IN:INR:199")
-	}
-	var changes []regionPriceChange
-	seen := map[string]bool{}
-	for _, entry := range entries {
-		parts := planPricePattern.FindStringSubmatch(entry)
-		if parts == nil {
-			return nil, fmt.Errorf("invalid price %q — use REGION:CURRENCY:AMOUNT with up to 9 decimal places, e.g. US:USD:4.99", entry)
-		}
-		region := parts[1]
-		if seen[region] {
-			return nil, fmt.Errorf("duplicate region %s — specify each price once", region)
-		}
-		seen[region] = true
-		units, err := strconv.ParseInt(parts[3], 10, 64)
-		nanos, _ := strconv.Atoi((parts[4] + "000000000")[:9])
-		if err != nil || units == 0 && nanos == 0 {
-			return nil, fmt.Errorf("invalid amount in %q — use a positive price within Play's Money range", entry)
-		}
-		changes = append(changes, regionPriceChange{Region: region, After: planMoney{parts[2], units, int32(nanos)}})
-	}
-	return changes, nil
 }
 
 func runSetBasePlanPrices(ctx context.Context, c *Client, args SetBasePlanPricesArgs) (WriteResult, error) {
@@ -99,7 +44,7 @@ func runSetBasePlanPrices(ctx context.Context, c *Client, args SetBasePlanPrices
 	if err != nil {
 		return WriteResult{}, err
 	}
-	prices, err := parsePlanPrices(args.Prices)
+	prices, err := parseRegionalPrices(args.Prices)
 	if err != nil {
 		return WriteResult{}, err
 	}
@@ -112,15 +57,8 @@ func runSetBasePlanPrices(ctx context.Context, c *Client, args SetBasePlanPrices
 	}
 	var summary strings.Builder
 	fmt.Fprintf(&summary, "Change prices for %s subscription %s, base plan %s:", pkg, product, plan)
-	changed := false
-	for _, price := range intent.Prices {
-		if price.Before != price.After {
-			fmt.Fprintf(&summary, "\n  %s: %s → %s", price.Region, price.Before, price.After)
-			changed = true
-		}
-	}
-	if !changed {
-		return WriteResult{}, fmt.Errorf("all requested prices already match — nothing to change")
+	if err := appendPriceChanges(&summary, intent.Prices); err != nil {
+		return WriteResult{}, err
 	}
 	if intent.RegionsVersion == "" {
 		intent.RegionsVersion, err = c.currentRegionsVersion(ctx, pkg)
@@ -137,8 +75,6 @@ func runSetBasePlanPrices(ctx context.Context, c *Client, args SetBasePlanPrices
 	return previewPlayWrite(stagePlayWriteRequest{Tool: tool, PackageName: pkg, Dispatch: dispatchPlanPrices, Summary: summary.String(), Payload: intent})
 }
 
-var regionsVersionPattern = regexp.MustCompile(`^[0-9]{4}/(0[1-9]|1[0-2])$`)
-
 // Play returns its current regions version with a price quote. Only use
 // the version, never the converted amounts, and pin it in the preview.
 func (c *Client) currentRegionsVersion(ctx context.Context, pkg string) (string, error) {
@@ -147,7 +83,7 @@ func (c *Client) currentRegionsVersion(ctx context.Context, pkg string) (string,
 			Version string `json:"version"`
 		} `json:"regionVersion"`
 	}
-	body := map[string]planMoney{"price": {Currency: "USD", Units: 1}}
+	body := map[string]regionalMoney{"price": {Currency: "USD", Units: 1}}
 	if err := c.do(ctx, http.MethodPost, "applications/"+pkg+"/pricing:convertRegionPrices", nil, body, &quote); err != nil {
 		return "", fmt.Errorf("look up Play regions version (or pass --regions-version YYYY/MM): %w", err)
 	}
@@ -188,52 +124,8 @@ func (i *planPriceIntent) merge(ctx context.Context, c *Client, pkg string, conf
 			return nil, fmt.Errorf("base plan type changed — run a fresh preview")
 		}
 		i.Prepaid = prepaid
-		var configs []map[string]json.RawMessage
-		if raw := plan["regionalConfigs"]; raw != nil {
-			if err := json.Unmarshal(raw, &configs); err != nil {
-				return nil, fmt.Errorf("read regional configs: %w", err)
-			}
-		}
-		byRegion := make(map[string]map[string]json.RawMessage, len(configs))
-		for _, config := range configs {
-			var region string
-			if err := json.Unmarshal(config["regionCode"], &region); err != nil {
-				return nil, fmt.Errorf("read region code: %w", err)
-			}
-			byRegion[region] = config
-		}
-		for n, change := range i.Prices {
-			config := byRegion[change.Region]
-			if config == nil {
-				return nil, fmt.Errorf("unknown region %s on base plan %s — check the region and preview again", change.Region, id)
-			}
-			var current planMoney
-			if raw := config["price"]; raw != nil {
-				if err := json.Unmarshal(raw, &current); err != nil {
-					return nil, fmt.Errorf("read %s price: %w", change.Region, err)
-				}
-			}
-			if confirm && current != change.Before {
-				return nil, fmt.Errorf("%s price changed since preview — run a fresh preview before confirming", change.Region)
-			}
-			if current.Currency == "" {
-				return nil, fmt.Errorf("%s has no local price to verify the currency — set it in Play Console first", change.Region)
-			}
-			if current.Currency != change.After.Currency {
-				return nil, fmt.Errorf("%s currency mismatch — use %s instead of %s", change.Region, current.Currency, change.After.Currency)
-			}
-			if !confirm {
-				i.Prices[n].Before = current
-			} else if current != change.After {
-				config["price"], _ = json.Marshal(change.After)
-			}
-		}
-		if confirm {
-			raw, err := json.Marshal(configs)
-			if err != nil {
-				return nil, fmt.Errorf("encode regional prices: %w", err)
-			}
-			plan["regionalConfigs"] = raw
+		if err := mergeRegionalPrices(plan, "regionalConfigs", "base plan "+id, i.Prices, confirm); err != nil {
+			return nil, err
 		}
 		return &sub, nil
 	}
@@ -250,14 +142,9 @@ func (c *Client) applyPlanPrices(ctx context.Context, p *PendingMutation) (*appl
 	}
 	// Every PATCH replaces all plans. Serialize the entire read/modify/write
 	// across CLI and MCP processes sharing this state directory.
-	lock, err := subscriptionPriceLock(p.PackageName, intent.ProductID)
+	lock, err := acquirePriceLock(ctx, "subscription", p.PackageName, intent.ProductID)
 	if err != nil {
 		return nil, err
-	}
-	if ok, err := lock.TryLockContext(ctx, 50*time.Millisecond); err != nil {
-		return nil, fmt.Errorf("lock subscription prices: %w", err)
-	} else if !ok {
-		return nil, fmt.Errorf("subscription price update busy — preview again")
 	}
 	defer lock.Close()
 	sub, err := intent.merge(ctx, c, p.PackageName, true)
@@ -270,15 +157,6 @@ func (c *Client) applyPlanPrices(ctx context.Context, p *PendingMutation) (*appl
 		return nil, fmt.Errorf("update subscription %s base plan %s: %w", intent.ProductID, intent.BasePlanID, err)
 	}
 	return &applyOutcome{Detail: p.Summary, Results: []json.RawMessage{result}}, nil
-}
-
-func subscriptionPriceLock(pkg, product string) (*flock.Flock, error) {
-	dir, err := stateDir()
-	if err != nil {
-		return nil, fmt.Errorf("locate subscription price lock: %w", err)
-	}
-	key := sha256.Sum256([]byte(pkg + "\x00" + product))
-	return flock.New(filepath.Join(dir, fmt.Sprintf("subscription-%x.lock", key))), nil
 }
 
 func init() {

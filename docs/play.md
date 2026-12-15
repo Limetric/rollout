@@ -164,6 +164,11 @@ rollout confirm <second-token>
 rollout play products --format table
 rollout play subscriptions --format table
 
+# Change the buy price in India and the US, leaving rentals alone
+rollout play product set-prices --id premium --purchase-option buy \
+  --price IN:INR:199 --price US:USD:4.99
+rollout confirm <token>
+
 # Change the monthly price in India and Germany
 rollout play subscription base-plan set-prices --id premium --base-plan monthly \
   --price IN:INR:199 --price DE:EUR:4.99
@@ -305,6 +310,7 @@ Monetization:
 | `play_subscriptions` | Subscriptions with their base plans and offers inlined |
 | `play_subscription` | One subscription in detail |
 | `play_update_product` | Create or update a managed product (previews per-region price deltas) |
+| `play_set_product_prices` | Preview and change regional prices for one buy or rent option on a one-time product |
 | `play_set_base_plan_prices` | Preview and change local prices in selected regions of one base plan |
 | `play_set_base_plan_state` | Activate or deactivate a base plan (two confirmations to deactivate) |
 | `play_set_offer_state` | Activate or deactivate a subscription offer |
@@ -413,7 +419,7 @@ decides what can write to it.
 | Resource | Holds | Written by |
 | --- | --- | --- |
 | `inappproducts` | Managed products (the original catalogue) | `play_update_product` |
-| `monetization.oneTimeProducts` | One-time products with purchase options | read-only here |
+| `monetization.oneTimeProducts` | One-time products with purchase options | `play_set_product_prices` |
 | `monetization.subscriptions` | Subscriptions, their base plans, and offers | `play_set_base_plan_prices`, `play_set_base_plan_state`, `play_set_offer_state` |
 
 `play_products` reads the first two and tags every row with its source.
@@ -421,21 +427,44 @@ Subscriptions are deliberately absent from it: Google's guidance is that
 `inappproducts` must no longer be used to read them, and a flat product row
 cannot represent base plans and offers. `play_subscriptions` returns those.
 
-A subscription is three levels deep — subscription → base plan → offer — and
-only the first two arrive together. Offers are fetched separately, but in one
-call for the whole app rather than one per base plan, so inlining them costs a
-single extra request.
-
 For regional prices, pass one `--price REGION:CURRENCY:AMOUNT` per region.
 Use the region's existing currency and a positive decimal amount with up to
-nine fractional digits. Over MCP, call `play_set_base_plan_prices` with
-`{"product_id":"premium","base_plan_id":"monthly","prices":["IN:INR:199","DE:EUR:4.99"]}`.
-Both interfaces use the configured app unless you supply `--package` or
-`package_name`.
+nine fractional digits. The CLI and MCP use the configured app unless you
+supply `--package` or `package_name`. A duplicate or unknown region, missing
+local price or currency mismatch blocks the whole request. If all prices
+already match, there's nothing to confirm.
 
-The preview shows the old and new prices for each change. Unknown regions
-and currency mismatches block the whole request. If all prices already match,
-there's nothing to confirm. Confirmation reads the subscription again and
+**One-time products.** Find the product ID and `purchase_options` in
+`rollout play products --format json` or `play_products`. Pass the exact
+`purchase_option_id` as `--purchase-option` even if there's only one option.
+In the [CLI example](#everyday-commands), `buy` is the option's ID. Use
+the same ID in `play_set_product_prices`.
+
+```json
+{"product_id":"premium","purchase_option_id":"buy","prices":["IN:INR:199","US:USD:4.99"]}
+```
+
+Check the package, product, option ID and kind in the preview. It also shows
+the product's regions version and the old and new prices for changed regions
+only. Without a regions version from Play, Rollout cannot preview. Confirm with
+`rollout confirm <token>` or call `play_set_product_prices` again with
+`{"confirm":"<token>"}`. Rollout rereads the product and requires a fresh
+preview if the option disappears, its kind or the regions version changes,
+or any requested price or currency changes, even one that matched at preview.
+
+Only the selected prices change. Other options, availability and defaults
+for future regions stay intact. Rollout serializes confirmations for the
+same package and product across processes sharing a state directory, even
+for different options. Avoid concurrent edits from Play Console, external
+tools or a different state directory. They can race the final read and write.
+
+**Subscriptions.** A subscription is three levels deep — subscription → base
+plan → offer — and only the first two arrive together. Offers are fetched
+separately in one call for the whole app. Over MCP, call `play_set_base_plan_prices` with
+`{"product_id":"premium","base_plan_id":"monthly","prices":["IN:INR:199","DE:EUR:4.99"]}`.
+
+The preview shows the old and new prices for each change.
+Confirmation reads the subscription again and
 requires a fresh preview if a requested price changed. Other regions, other
 base plans and availability settings stay intact. New prices can take a few hours to reach
 all purchases, including prepaid top-ups by existing customers. Auto-renewing
@@ -455,7 +484,7 @@ Three more rules worth knowing before a write:
   base plan takes two confirmations, because every offer under it goes with it.
 - **An offer is only live while its base plan is active.** Activating an offer
   under an inactive plan changes nothing a user can see.
-- **A product write replaces the price map, it does not merge it.** A region
+- **`product set` replaces a legacy managed product's entire price map.** A region
   missing from your `--from-file` JSON loses its price. The preview says so
   region by region — additions, changes, and removals — before anything is sent:
 
@@ -469,8 +498,8 @@ Three more rules worth knowing before a write:
   Pass `--auto-convert-missing-prices` to let Play price the regions you did not
   name, converted from the default price.
 
-Unlike a release, none of these is staged in an edit: a confirmed monetization
-write is live immediately. That is why they all preview first.
+Confirmation submits monetization writes directly to Play without an edit.
+Price changes can take time to reach customers.
 
 **Not implemented: archiving a subscription.** Google marks
 `monetization.subscriptions.archive` deprecated in the API discovery document
