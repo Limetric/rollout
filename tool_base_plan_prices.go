@@ -2,23 +2,28 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/gofrs/flock"
 	"github.com/spf13/cobra"
 )
 
 type SetBasePlanPricesArgs struct {
-	PackageName string   `json:"package_name,omitempty" jsonschema:"the Android package name; omit to use the configured default app"`
-	ProductID   string   `json:"product_id,omitempty" jsonschema:"required for preview: subscription product ID"`
-	BasePlanID  string   `json:"base_plan_id,omitempty" jsonschema:"required for preview: existing base plan ID"`
-	Prices      []string `json:"prices,omitempty" jsonschema:"required for preview: one REGION:CURRENCY:AMOUNT per existing region to change, e.g. IN:INR:199 or US:USD:4.99"`
-	Confirm     string   `json:"confirm,omitempty" jsonschema:"confirm token from a previous preview; omit to preview"`
+	PackageName    string   `json:"package_name,omitempty" jsonschema:"the Android package name; omit to use the configured default app"`
+	ProductID      string   `json:"product_id,omitempty" jsonschema:"required for preview: subscription product ID"`
+	BasePlanID     string   `json:"base_plan_id,omitempty" jsonschema:"required for preview: existing base plan ID"`
+	Prices         []string `json:"prices,omitempty" jsonschema:"required for preview: one REGION:CURRENCY:AMOUNT per existing region to change, e.g. IN:INR:199 or US:USD:4.99"`
+	RegionsVersion string   `json:"regions_version,omitempty" jsonschema:"Play regions version for older catalogs (YYYY/MM); defaults to the current version from Play"`
+	Confirm        string   `json:"confirm,omitempty" jsonschema:"confirm token from a previous preview; omit to preview"`
 }
 
 // Play Money stores whole units as an int64 string and fractions as billionths.
@@ -44,6 +49,8 @@ type regionPriceChange struct {
 
 type planPriceIntent struct {
 	ProductID, BasePlanID string
+	RegionsVersion        string
+	Prepaid               bool
 	Prices                []regionPriceChange
 }
 
@@ -96,7 +103,10 @@ func runSetBasePlanPrices(ctx context.Context, c *Client, args SetBasePlanPrices
 	if err != nil {
 		return WriteResult{}, err
 	}
-	intent := planPriceIntent{product, plan, prices}
+	intent := planPriceIntent{ProductID: product, BasePlanID: plan, Prices: prices, RegionsVersion: args.RegionsVersion}
+	if intent.RegionsVersion != "" && !regionsVersionPattern.MatchString(intent.RegionsVersion) {
+		return WriteResult{}, fmt.Errorf("invalid regions version %q — use YYYY/MM", intent.RegionsVersion)
+	}
 	if _, err := intent.merge(ctx, c, pkg, false); err != nil {
 		return WriteResult{}, toolError(tool, err)
 	}
@@ -112,8 +122,39 @@ func runSetBasePlanPrices(ctx context.Context, c *Client, args SetBasePlanPrices
 	if !changed {
 		return WriteResult{}, fmt.Errorf("all requested prices already match — nothing to change")
 	}
-	summary.WriteString("\n  Applies to new subscribers. Existing subscribers stay in their legacy price cohorts. No migration.")
+	if intent.RegionsVersion == "" {
+		intent.RegionsVersion, err = c.currentRegionsVersion(ctx, pkg)
+		if err != nil {
+			return WriteResult{}, toolError(tool, err)
+		}
+	}
+	fmt.Fprintf(&summary, "\n  Play regions version %s.", intent.RegionsVersion)
+	if intent.Prepaid {
+		summary.WriteString("\n  Applies to new purchases, including prepaid top-ups by existing subscribers. No legacy price migration.")
+	} else {
+		summary.WriteString("\n  Applies to new purchases. Existing renewals keep their legacy prices. No migration.")
+	}
 	return previewPlayWrite(stagePlayWriteRequest{Tool: tool, PackageName: pkg, Dispatch: dispatchPlanPrices, Summary: summary.String(), Payload: intent})
+}
+
+var regionsVersionPattern = regexp.MustCompile(`^[0-9]{4}/(0[1-9]|1[0-2])$`)
+
+// Play returns its current regions version with a price quote. Only use
+// the version, never the converted amounts, and pin it in the preview.
+func (c *Client) currentRegionsVersion(ctx context.Context, pkg string) (string, error) {
+	var quote struct {
+		RegionVersion struct {
+			Version string `json:"version"`
+		} `json:"regionVersion"`
+	}
+	body := map[string]planMoney{"price": {Currency: "USD", Units: 1}}
+	if err := c.do(ctx, http.MethodPost, "applications/"+pkg+"/pricing:convertRegionPrices", nil, body, &quote); err != nil {
+		return "", fmt.Errorf("look up Play regions version (or pass --regions-version YYYY/MM): %w", err)
+	}
+	if !regionsVersionPattern.MatchString(quote.RegionVersion.Version) {
+		return "", fmt.Errorf("no usable regions version returned by Play — pass --regions-version YYYY/MM")
+	}
+	return quote.RegionVersion.Version, nil
 }
 
 func (i planPriceIntent) path(pkg string) string {
@@ -142,6 +183,11 @@ func (i *planPriceIntent) merge(ctx context.Context, c *Client, pkg string, conf
 		if id != i.BasePlanID {
 			continue
 		}
+		_, prepaid := plan["prepaidBasePlanType"]
+		if confirm && prepaid != i.Prepaid {
+			return nil, fmt.Errorf("base plan type changed — run a fresh preview")
+		}
+		i.Prepaid = prepaid
 		var configs []map[string]json.RawMessage
 		if raw := plan["regionalConfigs"]; raw != nil {
 			if err := json.Unmarshal(raw, &configs); err != nil {
@@ -199,11 +245,26 @@ func (c *Client) applyPlanPrices(ctx context.Context, p *PendingMutation) (*appl
 	if err := json.Unmarshal(p.Payload, &intent); err != nil {
 		return nil, fmt.Errorf("decode staged prices: %w", err)
 	}
+	if !regionsVersionPattern.MatchString(intent.RegionsVersion) {
+		return nil, fmt.Errorf("staged prices lack a valid regions version — run a fresh preview")
+	}
+	// Every PATCH replaces all plans. Serialize the entire read/modify/write
+	// across CLI and MCP processes sharing this state directory.
+	lock, err := subscriptionPriceLock(p.PackageName, intent.ProductID)
+	if err != nil {
+		return nil, err
+	}
+	if ok, err := lock.TryLockContext(ctx, 50*time.Millisecond); err != nil {
+		return nil, fmt.Errorf("lock subscription prices: %w", err)
+	} else if !ok {
+		return nil, fmt.Errorf("subscription price update busy — preview again")
+	}
+	defer lock.Close()
 	sub, err := intent.merge(ctx, c, p.PackageName, true)
 	if err != nil {
 		return nil, err
 	}
-	query := url.Values{"updateMask": {"basePlans"}, "regionsVersion.version": {"2022/02"}}
+	query := url.Values{"updateMask": {"basePlans"}, "regionsVersion.version": {intent.RegionsVersion}}
 	var result json.RawMessage
 	if err := c.doWrite(ctx, http.MethodPatch, intent.path(p.PackageName), query, sub, &result); err != nil {
 		return nil, fmt.Errorf("update subscription %s base plan %s: %w", intent.ProductID, intent.BasePlanID, err)
@@ -211,11 +272,20 @@ func (c *Client) applyPlanPrices(ctx context.Context, p *PendingMutation) (*appl
 	return &applyOutcome{Detail: p.Summary, Results: []json.RawMessage{result}}, nil
 }
 
+func subscriptionPriceLock(pkg, product string) (*flock.Flock, error) {
+	dir, err := stateDir()
+	if err != nil {
+		return nil, fmt.Errorf("locate subscription price lock: %w", err)
+	}
+	key := sha256.Sum256([]byte(pkg + "\x00" + product))
+	return flock.New(filepath.Join(dir, fmt.Sprintf("subscription-%x.lock", key))), nil
+}
+
 func init() {
 	var args SetBasePlanPricesArgs
 	cmd := &cobra.Command{
 		Use:         "set-prices",
-		Short:       "Change regional prices for new subscribers (preview first, --confirm to apply)",
+		Short:       "Change regional prices for new purchases and prepaid top-ups (preview first)",
 		Annotations: mcpTool("set_base_plan_prices"),
 		Args:        cobra.NoArgs,
 		RunE:        func(cmd *cobra.Command, _ []string) error { return runPlayWrite(cmd, args, runSetBasePlanPrices) },
@@ -224,6 +294,7 @@ func init() {
 	cmd.Flags().StringVar(&args.ProductID, "id", "", "subscription product ID (required)")
 	cmd.Flags().StringVar(&args.BasePlanID, "base-plan", "", "base plan ID (required)")
 	cmd.Flags().StringArrayVar(&args.Prices, "price", nil, "REGION:CURRENCY:AMOUNT, e.g. IN:INR:199 (repeat for more regions)")
+	cmd.Flags().StringVar(&args.RegionsVersion, "regions-version", "", "Play regions version YYYY/MM for older catalogs (default: current version from Play)")
 	addConfirmFlag(cmd, &args.Confirm)
 	basePlanCmd.AddCommand(cmd)
 }

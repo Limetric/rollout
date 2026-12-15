@@ -221,7 +221,9 @@ func previewPlayWrite(req stagePlayWriteRequest) (WriteResult, error) {
 // exactly the wrong thing to say in the sentence they read before confirming.
 func playApplyNote(dispatch string) string {
 	switch dispatch {
-	case dispatchDirect, dispatchPlanPrices:
+	case dispatchPlanPrices:
+		return "Confirming submits the price change directly to Play. It can take a few hours to reach all new purchases."
+	case dispatchDirect:
 		return "This resource is not edit-scoped: confirming sends the change straight to Play, where it takes effect immediately."
 	case dispatchInternalShare:
 		return "Internal sharing is not edit-scoped: confirming uploads the artifact straight to Play and returns a link that installs it, which this API cannot withdraw."

@@ -95,7 +95,7 @@ func registerPlayTools(ctx context.Context, reg *toolRegistrar) error {
 		runUpdateProduct)
 
 	addTool(reg, client, "set_base_plan_prices",
-		"Preview and confirm local price changes for new subscribers on one base plan. Checks requested prices again before applying. Does not migrate existing subscribers.",
+		"Preview and confirm local prices for new purchases, including prepaid top-ups. Rechecks prices before applying. No legacy price migration. Propagation can take a few hours.",
 		runSetBasePlanPrices)
 
 	addTool(reg, client, "set_base_plan_state",

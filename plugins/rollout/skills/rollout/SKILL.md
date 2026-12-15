@@ -178,7 +178,10 @@ misleading:
 
 - **`set-prices` changes only the named regions.** Repeat `--price REGION:CURRENCY:AMOUNT`
   for each region, using its current currency. Show the old and new prices and
-  explain that legacy subscribers keep their prices. If a requested price has
+  explain that legacy renewals keep their prices. Prepaid top-ups count as new
+  purchases. Prices may take a few hours to propagate. For older catalogs,
+  use `--regions-version YYYY/MM` to override Play’s current version.
+  If a requested price has
   changed since preview, preview again and get fresh approval.
 - **Deactivating does not cancel anybody.** It stops *new* subscribers. Everyone
   already on the base plan keeps their subscription and keeps being billed. Say

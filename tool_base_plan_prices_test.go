@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/url"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 const pricedSubscription = `{
@@ -42,10 +44,11 @@ func TestSetBasePlanPricesPreservesLatestPlans(t *testing.T) {
 		t.Fatal(err)
 	}
 	const path = pricedSubscriptionPath
-	if preview.Applied || preview.ConfirmToken == "" || !reflect.DeepEqual(api.calls(), []string{"GET " + path}) {
+	const quote = "POST /androidpublisher/v3/applications/com.example.app/pricing:convertRegionPrices"
+	if preview.Applied || preview.ConfirmToken == "" || !reflect.DeepEqual(api.calls(), []string{"GET " + path, quote}) {
 		t.Fatalf("want read-only preview with token, got %+v, calls %v", preview, api.calls())
 	}
-	for _, want := range []string{"monthly", "premium", "IN: INR 149 → INR 199.5", "immediately", "legacy"} {
+	for _, want := range []string{"monthly", "premium", "IN: INR 149 → INR 199.5", "few hours", "legacy", "2026/01"} {
 		if !strings.Contains(strings.ToLower(preview.Preview), strings.ToLower(want)) {
 			t.Errorf("preview missing %q:\n%s", want, preview.Preview)
 		}
@@ -58,11 +61,11 @@ func TestSetBasePlanPricesPreservesLatestPlans(t *testing.T) {
 	if err != nil || !applied.Applied {
 		t.Fatalf("confirm = %+v, err = %v", applied, err)
 	}
-	if !reflect.DeepEqual(api.calls(), []string{"GET " + path, "GET " + path, "PATCH " + path}) {
+	if !reflect.DeepEqual(api.calls(), []string{"GET " + path, quote, "GET " + path, "PATCH " + path}) {
 		t.Fatalf("want a fresh read and a single patch, got %v", api.calls())
 	}
 	query, err := url.ParseQuery(fake.queries[path])
-	if err != nil || query.Get("updateMask") != "basePlans" || query.Get("regionsVersion.version") != "2022/02" {
+	if err != nil || query.Get("updateMask") != "basePlans" || query.Get("regionsVersion.version") != "2026/01" {
 		t.Errorf("patch query = %v, err = %v", query, err)
 	}
 
@@ -165,5 +168,64 @@ func TestSetBasePlanPricesRejectsInvalidOrUnchangedRequests(t *testing.T) {
 	}
 	if len(fake.patches)+len(fake.posts) != 0 {
 		t.Errorf("unexpected writes: %v %v", fake.patches, fake.posts)
+	}
+}
+
+func TestPrepaidPriceOverride(t *testing.T) {
+	isolateState(t)
+	fake := subscriptionAPI()
+	fake.subscriptions["premium"] = pricedSubscription
+	api := fake.handler(t)
+	client := newTestClient(t, api)
+	args := SetBasePlanPricesArgs{ProductID: "premium", BasePlanID: "yearly", Prices: []string{"IN:INR:799"}, RegionsVersion: "2022/13"}
+	ctx := context.Background()
+	if _, err := runSetBasePlanPrices(ctx, client, args); err == nil {
+		t.Fatal("accepted invalid regions version")
+	}
+	args.RegionsVersion = "2022/02"
+	preview, err := runSetBasePlanPrices(ctx, client, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(preview.Preview, "prepaid top-ups by existing subscribers") || !strings.Contains(preview.Preview, "2022/02") || len(api.calls()) != 1 {
+		t.Fatalf("preview = %s, calls = %v", preview.Preview, api.calls())
+	}
+	if _, err := runSetBasePlanPrices(ctx, client, SetBasePlanPricesArgs{Confirm: preview.ConfirmToken}); err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.patches) != 1 {
+		t.Fatal("missing patch")
+	}
+	for path := range fake.patches {
+		q, err := url.ParseQuery(fake.queries[path])
+		if err != nil || q.Get("regionsVersion.version") != "2022/02" {
+			t.Fatalf("query = %v, err = %v", q, err)
+		}
+	}
+}
+
+func TestPlanPriceConfirmationWaitsBeforeRead(t *testing.T) {
+	isolateState(t)
+	fake := subscriptionAPI()
+	fake.subscriptions["premium"] = pricedSubscription
+	api := fake.handler(t)
+	client := newTestClient(t, api)
+	preview, err := runSetBasePlanPrices(context.Background(), client, SetBasePlanPricesArgs{ProductID: "premium", BasePlanID: "monthly", Prices: []string{"IN:INR:199"}, RegionsVersion: "2022/02"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock, err := subscriptionPriceLock("com.example.app", "premium")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lock.Lock(); err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	_, err = runSetBasePlanPrices(ctx, client, SetBasePlanPricesArgs{Confirm: preview.ConfirmToken})
+	if !errors.Is(err, context.DeadlineExceeded) || len(api.calls()) != 1 {
+		t.Fatalf("expected lock wait before second GET, got %v, calls %v", err, api.calls())
 	}
 }

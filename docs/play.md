@@ -437,8 +437,16 @@ The preview shows the old and new prices for each change. Unknown regions
 and currency mismatches block the whole request. If all prices already match,
 there's nothing to confirm. Confirmation reads the subscription again and
 requires a fresh preview if a requested price changed. Other regions, other
-base plans and availability settings stay intact. This operation leaves
-legacy subscribers on their existing prices.
+base plans and availability settings stay intact. New prices can take a few hours to reach
+all purchases, including prepaid top-ups by existing customers. Auto-renewing
+subscribers keep their legacy renewal prices. No price cohorts are migrated.
+
+By default, the preview requests a price quote from Play to get the current
+regions version. It discards the quoted amounts. For an older catalog, pass
+`--regions-version YYYY/MM` or MCP `regions_version` matching the currencies
+across all plans. Confirmation uses the previewed version. Rollout serializes
+price confirmations per subscription within one state directory. Avoid
+simultaneous edits from other machines or Play Console.
 
 Three more rules worth knowing before a write:
 
