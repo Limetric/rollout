@@ -10,7 +10,7 @@ import (
 func TestGetProduct(t *testing.T) {
 	body := strings.NewReplacer(`"packageName":"com.example.app"`, `"packageName":"com.other.app","offerTags":[{"tag":"pro"}],"restrictedPaymentCountries":{"regionCodes":["US"]},"extra":true`, `"units":"3","nanos":990000000`, `"units":"9007199254740993","nanos":1`).Replace(pricedProduct)
 	api := newFakePlayAPI(t, func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, body) })
-	res, err := runGetProduct(t.Context(), newTestClient(t, api), GetProductArgs{PackageName: "com.other.app", ProductID: "premium"})
+	res, err := runGetProduct(t.Context(), newTestClient(t, api), GetProductArgs{IncludeRaw: true, PackageName: "com.other.app", ProductID: "premium"})
 	if err != nil {
 		t.Fatal(err)
 	}

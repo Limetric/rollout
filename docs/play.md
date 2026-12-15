@@ -446,9 +446,11 @@ configured app unless you supply `--package` or `package_name`.
 
 Table and CSV show one row per purchase option and still show the product
 when it has no options. JSON and MCP include localized listings, tags,
-restrictions, tax and compliance settings, the regions version and the raw
-Play response. Each option shows its kind, state, settings, exact regional
-prices, availability and defaults for new regions when present.
+restrictions, tax and compliance settings and the regions version. Each
+option shows its kind, state, settings, exact regional prices, availability
+and defaults for new regions when present. CLI JSON also includes the raw
+Play response. MCP omits that duplicate by default to keep large catalogues
+readable. Request it with `{"product_id":"premium","include_raw":true}`.
 
 To change prices, pass the exact
 `purchase_option_id` as `--purchase-option` even if there's only one option.

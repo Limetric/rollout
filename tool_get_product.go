@@ -13,6 +13,7 @@ import (
 
 type GetProductArgs struct {
 	PackageName string `json:"package_name,omitempty" jsonschema:"the Android package name; omit to use the configured default app"`
+	IncludeRaw  bool   `json:"include_raw,omitempty" jsonschema:"also include the full Play response, duplicating regional prices"`
 	ProductID   string `json:"product_id" jsonschema:"the one-time product ID from play_products"`
 }
 
@@ -27,7 +28,7 @@ type GetProductResult struct {
 	TaxAndComplianceSettings   json.RawMessage            `json:"tax_and_compliance_settings,omitempty"`
 	RegionsVersion             string                     `json:"regions_version,omitempty"`
 	PurchaseOptions            []PurchaseOptionDetail     `json:"purchase_options"`
-	Raw                        json.RawMessage            `json:"raw"`
+	Raw                        json.RawMessage            `json:"raw,omitempty"`
 }
 
 type PurchaseOptionDetail struct {
@@ -39,6 +40,9 @@ type PurchaseOptionDetail struct {
 	RegionalConfigs          []json.RawMessage `json:"regional_pricing_and_availability_configs,omitempty"`
 	NewRegionsConfig         json.RawMessage   `json:"new_regions_config,omitempty"`
 }
+
+// Multi-region products can exceed host text limits from indentation alone.
+func (r GetProductResult) mcpText() ([]byte, error) { return json.Marshal(r) }
 
 func (r GetProductResult) tableRows() ([]json.RawMessage, []string) {
 	fields := []string{"product_id", "purchase_option_id", "kind", "state", "region_count"}
@@ -95,8 +99,10 @@ func runGetProduct(ctx context.Context, c *Client, args GetProductArgs) (GetProd
 		RestrictedPaymentCountries: p.RestrictedPaymentCountries,
 		TaxAndComplianceSettings:   p.TaxAndComplianceSettings,
 		RegionsVersion:             p.RegionsVersion.Version,
-		Raw:                        raw,
 		PurchaseOptions:            make([]PurchaseOptionDetail, len(p.PurchaseOptions)),
+	}
+	if args.IncludeRaw {
+		out.Raw = raw
 	}
 	for i, opt := range p.PurchaseOptions {
 		out.PurchaseOptions[i] = PurchaseOptionDetail{
@@ -113,7 +119,7 @@ func runGetProduct(ctx context.Context, c *Client, args GetProductArgs) (GetProd
 }
 
 func init() {
-	var args GetProductArgs
+	args := GetProductArgs{IncludeRaw: true}
 	var format string
 	cmd := &cobra.Command{
 		Use:         "get",

@@ -16,6 +16,20 @@ import (
 // callback, and lists what a host would see.
 func listTools(t *testing.T, register func(ctx context.Context, server *mcp.Server) error) []string {
 	t.Helper()
+	cs := connectTestMCP(t, register)
+	res, err := cs.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatalf("list tools: %v", err)
+	}
+	names := make([]string, len(res.Tools))
+	for i, tool := range res.Tools {
+		names[i] = tool.Name
+	}
+	return names
+}
+
+func connectTestMCP(t *testing.T, register func(ctx context.Context, server *mcp.Server) error) *mcp.ClientSession {
+	t.Helper()
 	ctx := context.Background()
 	server := mcp.NewServer(&mcp.Implementation{Name: "rollout", Version: "test"}, nil)
 	if err := register(ctx, server); err != nil {
@@ -36,15 +50,7 @@ func listTools(t *testing.T, register func(ctx context.Context, server *mcp.Serv
 	}
 	t.Cleanup(func() { _ = cs.Close() })
 
-	res, err := cs.ListTools(ctx, nil)
-	if err != nil {
-		t.Fatalf("list tools: %v", err)
-	}
-	names := make([]string, len(res.Tools))
-	for i, tool := range res.Tools {
-		names[i] = tool.Name
-	}
-	return names
+	return cs
 }
 
 type stubArgs struct {
@@ -312,4 +318,57 @@ func mcpSchemaFor[A any](t *testing.T) any {
 		t.Fatalf("tools = %d, want 1", len(res.Tools))
 	}
 	return res.Tools[0].InputSchema
+}
+
+func TestGetProductMCPRegionalOutput(t *testing.T) {
+	clearPlayEnv(t)
+	var regions []string
+	for i := range 140 {
+		code := string([]byte{'A' + byte(i/26), 'A' + byte(i%26)})
+		regions = append(regions, `{"regionCode":"`+code+`","availability":"AVAILABLE","price":{"currencyCode":"USD","units":"3","nanos":990000001}}`)
+	}
+	configs := `"regionalPricingAndAvailabilityConfigs":[` + strings.Join(regions, ",") + `]`
+	body := `{"productId":"premium","extra":true,"purchaseOptions":[{"purchaseOptionId":"buy","buyOption":{},` + configs + `},{"purchaseOptionId":"rent","rentOption":{},` + configs + `}]}`
+	api := newFakePlayAPI(t, func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, body) })
+	t.Setenv("PLAY_API_BASE_URL", api.URL)
+	t.Setenv("PLAY_PACKAGE_NAME", "com.example.app")
+	original := configPath
+	configPath = writeConfig(t, "")
+	t.Cleanup(func() { configPath = original })
+	cs := connectTestMCP(t, func(ctx context.Context, server *mcp.Server) error {
+		return registerPlatformsOn(ctx, server, []*Platform{playPlatform})
+	})
+	for _, raw := range []bool{false, true} {
+		args := map[string]any{"product_id": "premium"}
+		if raw {
+			args["include_raw"] = true
+		}
+		res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "play_get_product", Arguments: args})
+		if err != nil || res.IsError {
+			t.Fatalf("get_product: %v, %v", res, err)
+		}
+		text := res.Content[0].(*mcp.TextContent).Text
+		t.Logf("include_raw=%t: %d bytes", raw, len(text))
+		if !raw && len(text) >= 50000 {
+			t.Fatalf("default MCP text is too large")
+		}
+		structured, err := json.Marshal(res.StructuredContent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, data := range []string{text, string(structured)} {
+			var product GetProductResult
+			if err := json.Unmarshal([]byte(data), &product); err != nil {
+				t.Fatal(err)
+			}
+			if len(product.PurchaseOptions) != 2 || (len(product.Raw) > 0) != raw || (raw && !strings.Contains(string(product.Raw), `"extra":true`)) {
+				t.Fatalf("unexpected options or raw field with include_raw=%t", raw)
+			}
+			for _, option := range product.PurchaseOptions {
+				if len(option.RegionalConfigs) != 140 || !strings.Contains(string(option.RegionalConfigs[139]), "990000001") {
+					t.Fatal("lost regional price")
+				}
+			}
+		}
+	}
 }
