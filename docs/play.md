@@ -164,6 +164,9 @@ rollout confirm <second-token>
 rollout play products --format table
 rollout play subscriptions --format table
 
+# Inspect one product's buy and rent options before changing prices
+rollout play product get --id premium --format json
+
 # Change the buy price in India and the US, leaving rentals alone
 rollout play product set-prices --id premium --purchase-option buy \
   --price IN:INR:199 --price US:USD:4.99
@@ -307,6 +310,7 @@ Monetization:
 | Tool | What it does |
 | --- | --- |
 | `play_products` | In-app products: legacy managed products and one-time products, merged |
+| `play_get_product` | Inspect a one-time product by ID, including all purchase options and regional prices |
 | `play_subscriptions` | Subscriptions with their base plans and offers inlined |
 | `play_subscription` | One subscription in detail |
 | `play_update_product` | Create or update a managed product (previews per-region price deltas) |
@@ -434,8 +438,19 @@ supply `--package` or `package_name`. A duplicate or unknown region, missing
 local price or currency mismatch blocks the whole request. If all prices
 already match, there's nothing to confirm.
 
-**One-time products.** Find the product ID and `purchase_options` in
-`rollout play products --format json` or `play_products`. Pass the exact
+**One-time products.** Find the product ID with `rollout play products` or
+`play_products`. To inspect a known ID directly, run
+`rollout play product get --id premium` or call `play_get_product` with
+`{"product_id":"premium"}`. Both read only the modern catalogue and use the
+configured app unless you supply `--package` or `package_name`.
+
+Table and CSV show one row per purchase option and still show the product
+when it has no options. JSON and MCP include localized listings, tags,
+restrictions, tax and compliance settings, the regions version and the raw
+Play response. Each option shows its kind, state, settings, exact regional
+prices, availability and defaults for new regions when present.
+
+To change prices, pass the exact
 `purchase_option_id` as `--purchase-option` even if there's only one option.
 In the [CLI example](#everyday-commands), `buy` is the option's ID. Use
 the same ID in `play_set_product_prices`.

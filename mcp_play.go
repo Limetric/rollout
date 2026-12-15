@@ -82,6 +82,10 @@ func registerPlayTools(ctx context.Context, reg *toolRegistrar) error {
 		"List an app's in-app products: legacy managed products and the newer one-time products, merged into one list with each row naming the API it came from. Subscriptions are deliberately not here — they have base plans and offers that this shape cannot represent, so read them with play_subscriptions.",
 		runProducts)
 
+	addTool(reg, client, "get_product",
+		"Read a modern one-time product by ID, including listings, purchase options, regional prices and availability. Use play_products for legacy managed products.",
+		runGetProduct)
+
 	addTool(reg, client, "subscriptions",
 		"List subscriptions with their base plans and offers inlined. A base plan is the price and billing period; an offer is a temporary promotion extending one. The state on each (DRAFT, ACTIVE, INACTIVE) is what decides whether new subscribers can sign up.",
 		runSubscriptions)

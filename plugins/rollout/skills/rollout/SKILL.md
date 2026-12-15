@@ -164,6 +164,7 @@ everything in one edit — if any locale fails, none of it lands. Limits are tit
 
 ```bash
 rollout play products --format table            # managed and one-time products
+rollout play product get --id premium           # one-time product and options
 rollout play subscriptions --format table       # base plans and offers inlined
 rollout play subscription get --id premium
 
@@ -181,10 +182,10 @@ misleading:
   for each region, using its current currency. Show the old and new prices.
   If a requested price changes, preview again and get fresh approval.
 - **`product set-prices` targets one existing one-time product option.**
-  Find the exact option ID in `rollout play products --format json`. Always
-  pass `--purchase-option`, even for a single option. Verify the buy or rent
-  kind and the product's regions version in the preview. Avoid simultaneous
-  edits in Play Console or tools outside the shared Rollout state directory.
+  Use `product get --id ID` to check the option ID, regional prices and
+  availability. Always pass `--purchase-option`, even for a single option.
+  Verify the buy or rent kind and the product's regions version in the preview.
+  Avoid concurrent edits from Play Console or a different state directory.
 - **`subscription base-plan set-prices` keeps legacy renewal prices.**
   Prepaid top-ups count as new purchases. Prices may take a few hours to
   propagate. For older subscription catalogs, use `--regions-version YYYY/MM`
@@ -264,7 +265,7 @@ Every command below is `rollout play <command>`; the shared ones (`confirm`,
 
 **Reads**: `apps`, `tracks`, `releases`, `artifacts`, `listing`, `images`,
 `details`, `testers`, `countries`, `device-tiers`, `users`, `edit status`,
-`products`, `subscriptions`, `subscription get`, `reviews`, `review get`,
+`products`, `product get`, `subscriptions`, `subscription get`, `reviews`, `review get`,
 `vitals`, `vitals summary`, `errors`, `error reports`, `anomalies`,
 `reports list`, `reports get`, `reports installs`, `reports ratings`.
 

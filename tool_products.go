@@ -244,11 +244,14 @@ type apiOneTimeProductListing struct {
 }
 
 type apiOneTimeProductPurchaseOpt struct {
-	PurchaseOptionID string            `json:"purchaseOptionId"`
-	State            string            `json:"state"`
-	BuyOption        *json.RawMessage  `json:"buyOption"`
-	RentOption       *json.RawMessage  `json:"rentOption"`
-	RegionalConfigs  []json.RawMessage `json:"regionalPricingAndAvailabilityConfigs"`
+	PurchaseOptionID         string            `json:"purchaseOptionId"`
+	State                    string            `json:"state"`
+	BuyOption                *json.RawMessage  `json:"buyOption"`
+	RentOption               *json.RawMessage  `json:"rentOption"`
+	NewRegionsConfig         json.RawMessage   `json:"newRegionsConfig"`
+	OfferTags                json.RawMessage   `json:"offerTags"`
+	TaxAndComplianceSettings json.RawMessage   `json:"taxAndComplianceSettings"`
+	RegionalConfigs          []json.RawMessage `json:"regionalPricingAndAvailabilityConfigs"`
 }
 
 // listOneTimeProducts walks the monetization catalogue.
@@ -292,15 +295,19 @@ func normalizeOneTimeProduct(p apiOneTimeProduct, raw json.RawMessage) Product {
 		}
 	}
 	for _, opt := range p.PurchaseOptions {
-		out.PurchaseOptions = append(out.PurchaseOptions, PurchaseOption{
-			PurchaseOptionID: opt.PurchaseOptionID,
-			State:            opt.State,
-			Kind:             purchaseOptionKind(opt),
-			RegionCount:      len(opt.RegionalConfigs),
-		})
+		out.PurchaseOptions = append(out.PurchaseOptions, normalizePurchaseOption(opt))
 	}
 	out.Status = summarizeOptionStates(out.PurchaseOptions)
 	return out
+}
+
+func normalizePurchaseOption(opt apiOneTimeProductPurchaseOpt) PurchaseOption {
+	return PurchaseOption{
+		PurchaseOptionID: opt.PurchaseOptionID,
+		State:            opt.State,
+		Kind:             purchaseOptionKind(opt),
+		RegionCount:      len(opt.RegionalConfigs),
+	}
 }
 
 // purchaseOptionKind reports whether an option is a purchase or a rental. The
@@ -388,11 +395,10 @@ var productsCmd = &cobra.Command{
 	},
 }
 
-// productCmd parents the single-product write. Reads are plural
-// (`rollout play products`), writes act on one thing.
+// productCmd groups operations on a single product.
 var productCmd = &cobra.Command{
 	Use:   "product",
-	Short: "Change a single in-app product",
+	Short: "Inspect or change a single in-app product",
 }
 
 func init() {
