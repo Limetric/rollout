@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -378,11 +379,18 @@ func TestDeleteSubscriptionOfferDiscountInputs(t *testing.T) {
 			isolateState(t)
 			draft := strings.Replace(draftSubscriptionOffer, fixed, tc.discount, 1)
 			parent := pricedSubscription
-			want := `"units":"149"`
+			want := discountBasis{
+				BillingPeriod: "P1M",
+				Prices:        map[string]regionalMoney{"IN": {Currency: "INR", Units: 149}},
+			}
 			if tc.otherDiscount != "" {
 				draft = strings.Replace(draft, `"duration":`, `"otherRegionsConfig":{`+tc.otherDiscount+`},"duration":`, 1)
 				parent = strings.Replace(parent, `"autoRenewingBasePlanType":`, other+`"autoRenewingBasePlanType":`, 1)
-				want = `"units":"8"`
+				want.Prices = nil
+				want.Other = &discountOtherPrices{
+					USD: regionalMoney{Currency: "USD", Units: 8},
+					EUR: regionalMoney{Currency: "EUR", Units: 7},
+				}
 			}
 			var reads atomic.Int32
 			api := newFakePlayAPI(t, func(w http.ResponseWriter, r *http.Request) {
@@ -404,8 +412,22 @@ func TestDeleteSubscriptionOfferDiscountInputs(t *testing.T) {
 			})
 			c := newTestClient(t, api)
 			preview, err := runDeleteSubscriptionOffer(t.Context(), c, deleteOfferArgs())
-			if err != nil || !strings.Contains(preview.Preview, want) || strings.Contains(preview.Preview, "999") || strings.Contains(preview.Preview, "990000000") {
-				t.Fatalf("discount preview: %+v, %v", preview, err)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The confirmation token can contain the same digits as a price.
+			_, terms, found := strings.Cut(preview.Preview, "Offer terms: ")
+			if !found {
+				t.Fatal("missing offer terms in discount preview")
+			}
+			var got struct {
+				Basis discountBasis `json:"basePlanDiscountBasis"`
+			}
+			if err := json.NewDecoder(strings.NewReader(terms)).Decode(&got); err != nil {
+				t.Fatalf("decode offer terms: %v", err)
+			}
+			if !reflect.DeepEqual(got.Basis, want) {
+				t.Fatalf("discount basis = %+v, want %+v", got.Basis, want)
 			}
 			second, err := runConfirm(t.Context(), c, preview.ConfirmToken)
 			if err != nil || len(api.calls()) != 2 {
