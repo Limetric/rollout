@@ -78,9 +78,15 @@ func (c *Client) applyDeleteProductOffer(ctx context.Context, p *PendingMutation
 	// The batch endpoint accepts wildcards and multiple targets. Use the same
 	// exact parent and single request as the final batchGet.
 	parent := intent.parent(p.PackageName)
+	return c.submitOptionBatchDelete(ctx, path, parent.path(), parent.singleOfferRequest(intent.OfferID))
+}
+
+// Both batchDelete operations return an empty acknowledgement. Never
+// replay the request, including through a redirect.
+func (c *Client) submitOptionBatchDelete(ctx context.Context, path, collection string, body any) (*applyOutcome, error) {
 	client := *c.http
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	_, err = c.fetch(ctx, c.cfg.BaseURL+"/"+publisherAPIPath+"/"+parent.path()+":batchDelete", http.MethodPost, nil, parent.singleOfferRequest(intent.OfferID), fetchOptions{
+	_, err := c.fetch(ctx, c.cfg.BaseURL+"/"+publisherAPIPath+"/"+collection+":batchDelete", http.MethodPost, nil, body, fetchOptions{
 		client: &client, accept: "application/json", policy: retryNever, expectEmptyDelete: true,
 	})
 	if err != nil {

@@ -94,6 +94,10 @@ func registerPlayTools(ctx context.Context, reg *toolRegistrar) error {
 		"Permanently delete one draft one-time product offer after two confirmations. Leaves the purchase option and sibling offers unchanged. Cannot cancel active pre-orders.",
 		runDeleteProductOffer)
 
+	addTool(reg, client, "delete_purchase_option",
+		"Permanently delete one draft buy or rent option after two confirmations. Requires another option on the product. Set cascade=true to also delete every listed draft offer.",
+		runDeletePurchaseOption)
+
 	addTool(reg, client, "set_purchase_option_state",
 		"Activate or deactivate one buy or rent option. Lists all dependent offers before confirmation. Deactivation requires two confirmations and refuses active pre-orders.",
 		runSetPurchaseOptionState)

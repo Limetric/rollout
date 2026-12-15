@@ -36,6 +36,7 @@ const (
 	// edit for no reason.
 	dispatchDirect = "direct"
 	// These direct writes require a fresh read before submission.
+	dispatchDeletePurchaseOption    = "delete_purchase_option"
 	dispatchDeleteProductOffer      = "delete_product_offer"
 	dispatchPurchaseOptionState     = "purchase_option_state"
 	dispatchProductOfferState       = "product_offer_state"
@@ -231,7 +232,7 @@ func playApplyNote(dispatch string) string {
 		return "Confirmation submits the state change directly to Play. Changes can take a few hours to propagate."
 	case dispatchCancelProductOffer:
 		return "Two confirmations required. The final confirmation submits cancellation directly to Play. Changes can take a few hours to propagate."
-	case dispatchDeleteProductOffer, dispatchDeleteSubscriptionOffer:
+	case dispatchDeletePurchaseOption, dispatchDeleteProductOffer, dispatchDeleteSubscriptionOffer:
 		return "Two confirmations required. The final confirmation submits the deletion directly to Play. Changes can take a few hours to propagate."
 	case dispatchPlanPrices, dispatchProductPrices:
 		return "Confirming submits the price change directly to Play. It can take a few hours to reach all new purchases."
@@ -255,6 +256,8 @@ func (c *Client) applyMutation(ctx context.Context, p *PendingMutation) (*applyO
 	switch p.Dispatch {
 	case dispatchTrack:
 		return c.applyTrackWrite(ctx, p)
+	case dispatchDeletePurchaseOption:
+		return c.applyDeletePurchaseOption(ctx, p)
 	case dispatchDeleteProductOffer:
 		return c.applyDeleteProductOffer(ctx, p)
 	case dispatchPurchaseOptionState:

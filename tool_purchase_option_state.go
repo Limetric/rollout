@@ -85,18 +85,10 @@ func (i purchaseOptionStateIntent) snapshot(ctx context.Context, c *Client, pkg 
 	default:
 		return s, fmt.Errorf("unsupported purchase option state %q — check Play Console", s.State)
 	}
-	list, err := c.readOfferPages(ctx, productOfferPageArgs{ProductOffersArgs: target}, false)
-	if err != nil {
+	if err := s.loadInventory(ctx, c, target, opt, version); err != nil {
 		return s, err
 	}
-	if list.Truncated {
-		return s, fmt.Errorf("incomplete offer inventory — check the full list in Play Console")
-	}
-	s.Offers = list.Offers
-	// A different page order alone does not change the impact of the write.
-	sort.Slice(s.Offers, func(a, b int) bool { return s.Offers[a].OfferID < s.Offers[b].OfferID })
-	offers := make([]any, len(s.Offers))
-	for n, o := range s.Offers {
+	for _, o := range s.Offers {
 		if o.Kind == "pre_order" && o.State == "ACTIVE" && i.State == stateInactive {
 			return s, fmt.Errorf("active pre-order %s blocks deactivation — review product offer cancel separately only if you intend to cancel pending orders", o.OfferID)
 		}
@@ -104,14 +96,34 @@ func (i purchaseOptionStateIntent) snapshot(ctx context.Context, c *Client, pkg 
 		if o.Kind == "unknown" || !validState {
 			return s, fmt.Errorf("cannot determine impact on %s offer %s in state %q — check Play Console", o.Kind, o.OfferID, o.State)
 		}
+	}
+	return s, nil
+}
+
+// Pin the full option, regions version and every dependent offer. Unrelated
+// product listings and sibling option changes cannot affect this operation.
+func (s *purchaseOptionSnapshot) loadInventory(ctx context.Context, c *Client, target ProductOffersArgs, opt map[string]any, version any) error {
+	target.IncludeRaw = true
+	list, err := c.readOfferPages(ctx, productOfferPageArgs{ProductOffersArgs: target, inventory: true}, false)
+	if err != nil {
+		return err
+	}
+	if list.Truncated {
+		return fmt.Errorf("incomplete offer inventory — check the full list in Play Console")
+	}
+	s.Offers = list.Offers
+	// A different page order alone does not change the impact of the write.
+	sort.Slice(s.Offers, func(a, b int) bool { return s.Offers[a].OfferID < s.Offers[b].OfferID })
+	offers := make([]any, len(s.Offers))
+	for n, o := range s.Offers {
 		offers[n], _ = decodeRow(o.Raw)
 	}
 	data, err := json.Marshal([]any{opt, version, offers})
 	if err != nil {
-		return s, err
+		return err
 	}
 	s.Digest = sha256.Sum256(data)
-	return s, nil
+	return nil
 }
 
 func (s purchaseOptionSnapshot) preview(path, state string) string {
@@ -217,9 +229,10 @@ func (i purchaseOptionStateIntent) confirmed(data []byte, pkg string, s purchase
 	return err == nil && kind == s.Kind && legacy == s.Legacy
 }
 
+var purchaseOptionCmd = &cobra.Command{Use: "purchase-option", Short: "Manage one-time product purchase options"}
+
 func init() {
 	var args SetPurchaseOptionStateArgs
-	group := &cobra.Command{Use: "purchase-option", Short: "Manage one-time product purchase options"}
 	cmd := &cobra.Command{
 		Use: "set-state", Short: "Activate or deactivate one buy or rent option",
 		Args: cobra.NoArgs, Annotations: mcpTool("set_purchase_option_state"),
@@ -230,6 +243,6 @@ func init() {
 	cmd.Flags().StringVar(&args.PurchaseOptionID, "purchase-option", "", "buy or rent option ID")
 	cmd.Flags().StringVar(&args.State, "state", "", "active or inactive")
 	addConfirmFlag(cmd, &args.Confirm)
-	group.AddCommand(cmd)
-	productCmd.AddCommand(group)
+	purchaseOptionCmd.AddCommand(cmd)
+	productCmd.AddCommand(purchaseOptionCmd)
 }

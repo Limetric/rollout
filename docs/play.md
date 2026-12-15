@@ -172,6 +172,11 @@ rollout play product purchase-option set-state --id premium --purchase-option we
 rollout confirm <first-token>
 rollout confirm <second-token>
 
+# Permanently delete a draft purchase option with no offers
+rollout play product purchase-option delete --id premium --purchase-option seasonal
+rollout confirm <first-token>
+rollout confirm <second-token>
+
 # List offers for the buy option and inspect one by ID
 rollout play product offers --id premium --purchase-option buy --format table
 rollout play product offer get --id premium --purchase-option buy --offer sale
@@ -353,6 +358,7 @@ Monetization:
 | `play_update_product` | Create or update a managed product (previews per-region price deltas) |
 | `play_set_product_prices` | Preview and change regional prices for one buy or rent option on a one-time product |
 | `play_set_purchase_option_state` | Activate or deactivate one buy or rent option (two confirmations to deactivate) |
+| `play_delete_purchase_option` | Delete one draft purchase option (two confirmations, explicit cascade required for draft offers) |
 | `play_set_base_plan_prices` | Preview and change local prices in selected regions of one base plan |
 | `play_set_base_plan_state` | Activate or deactivate a base plan (two confirmations to deactivate) |
 | `play_set_offer_state` | Activate or deactivate a subscription offer |
@@ -462,7 +468,7 @@ decides what can write to it.
 | Resource | Holds | Written by |
 | --- | --- | --- |
 | `inappproducts` | Managed products (the original catalogue) | `play_update_product` |
-| `monetization.oneTimeProducts` | One-time products with purchase options and offers | `play_set_product_prices`, `play_set_purchase_option_state`, `play_set_product_offer_state`, `play_cancel_product_offer`, `play_delete_product_offer` |
+| `monetization.oneTimeProducts` | One-time products with purchase options and offers | `play_set_product_prices`, `play_set_purchase_option_state`, `play_delete_purchase_option`, `play_set_product_offer_state`, `play_cancel_product_offer`, `play_delete_product_offer` |
 | `monetization.subscriptions` | Subscriptions, their base plans, and offers | `play_set_base_plan_prices`, `play_set_base_plan_state`, `play_set_offer_state`, `play_delete_subscription_offer` |
 
 `play_products` reads the first two and tags every row with its source.
@@ -559,6 +565,33 @@ At final confirmation Rollout rechecks the option and its offers under
 the product lock. If the state, kind or affected offers changed, preview
 again. Rollout submits one action directly to Play. Changes can take time
 to reach customers.
+
+**Deleting a purchase option.** Rollout can permanently remove one `DRAFT`
+option only if another option remains on the product. It never deletes
+the product or cancels pending orders. Use the [CLI example](#everyday-commands)
+or call `play_delete_purchase_option` with
+`{"product_id":"premium","purchase_option_id":"seasonal"}`.
+Override the configured app with `--package` or `package_name`.
+
+Rollout checks every page of dependent offers. An incomplete list or any
+offer outside `DRAFT` blocks deletion. If there are offers, add `--cascade`
+or `"cascade":true` only if you intend to delete **all** of them. Blocking
+`delete_product_offer` also blocks a cascade that would delete offers. Review
+the package, product, option, state, prices and each offer's ID, state
+and terms. Confirm twice with distinct tokens. Over MCP, call the same
+tool with `{"confirm":"<first-token>"}`, review the warning, then call it
+with `{"confirm":"<second-token>"}`.
+
+At final confirmation Rollout rechecks the option and its offers under the
+product lock. Changes to the target or its dependencies require a fresh
+preview. Rollout sends one `purchaseOptions:batchDelete` request directly
+to Play. The deletion can take time to appear.
+
+**Pause external edits during deletion.** When no offers exist, Rollout
+sends `force=false` even with `--cascade`. A cascade with offers sends
+`force=true`. An offer added in Play Console or by another writer outside
+the lock between the final check and deletion can then be deleted without
+appearing in the preview.
 
 **One-time product offers.** Each buy or rent option has its own offers.
 Find the exact option ID with `product get`, then use
