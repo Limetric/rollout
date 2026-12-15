@@ -190,7 +190,9 @@ misleading:
   If a requested price changes, preview again and get fresh approval.
 - `product offers` reads one buy or rent option at a time. Get its exact
   ID from `product get`. If `truncated` is true, the list is incomplete.
-  Never conclude that an offer is absent from a partial list.
+  Never conclude that an offer is absent from a partial list. In MCP,
+  pass each `next_page_token` back as `page_token` until absent. Use
+  `play_get_product_offer` for the regional terms of a specific offer.
 - **`product set-prices` targets one existing one-time product option.**
   Use `product get --id ID` to check the option ID, regional prices and
   availability. Always pass `--purchase-option`, even for a single option.

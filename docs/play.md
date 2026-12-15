@@ -508,15 +508,22 @@ use `product offer get` or call `play_get_product_offer` with
 `{"product_id":"premium","purchase_option_id":"buy","offer_id":"sale"}`.
 Both reads use the configured app unless you pass `--package` or `package_name`.
 
-Use table or CSV for a summary. JSON and MCP include offer kind and state,
-dates, redemption limits, regional terms, tags and version when available.
-CLI JSON includes the raw offer data. Add `"include_raw":true` to either
-MCP request for the same detail. Unknown offer kinds always include the
-raw object so their settings remain accessible.
+The CLI walks all pages up to its safety limit. Table and CSV summarize
+each offer. CLI JSON includes the raw object and details such as dates,
+redemption limits, regional terms, tags and version.
 
-An empty list means the selected option has no offers. An unknown parent
-or a failed page returns an error. If `truncated` is true, the list is
-incomplete. Never use a partial list to rule out dependent offers.
+`play_product_offers` returns up to 50 summaries per page with IDs, kind,
+state and region count. Use `play_get_product_offer` for one offer's full
+terms. To page through detailed offers one at a time, set
+`"include_details":true` on the list. Adding `"include_raw":true` to either
+MCP request includes the original object and implies detailed output.
+Detailed results preserve the raw object for unknown kinds automatically.
+
+Pass each `next_page_token` back as `page_token` with the same parent and
+options until no token remains, even if a page is empty. A page with
+`truncated: true` is only part of the inventory, including the final page
+of a multi-page result. Only a complete walk can establish that an offer
+is absent. An unknown parent or a failed page returns an error.
 
 **Subscriptions.** A subscription is three levels deep — subscription → base
 plan → offer — and only the first two arrive together. Offers are fetched

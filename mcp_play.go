@@ -87,8 +87,8 @@ func registerPlayTools(ctx context.Context, reg *toolRegistrar) error {
 		runProducts)
 
 	addTool(reg, client, "product_offers",
-		"List offers under one product purchase option. A truncated result is incomplete and cannot establish that an offer is absent.",
-		runProductOffers)
+		"List offer IDs, kinds, states and region counts for one purchase option. Follow next_page_token until absent. Use play_get_product_offer for regional terms.",
+		runProductOfferPage)
 
 	addTool(reg, client, "get_product_offer",
 		"Read one offer by product, purchase option and offer ID, including regional terms.",

@@ -18,6 +18,12 @@ type ProductOffersArgs struct {
 	IncludeRaw       bool   `json:"include_raw,omitempty" jsonschema:"include the full Play object for each offer, duplicating regional terms"`
 }
 
+type productOfferPageArgs struct {
+	ProductOffersArgs
+	IncludeDetails bool   `json:"include_details,omitempty" jsonschema:"return one detailed offer per page instead of up to 50 summaries; include_raw also enables details"`
+	PageToken      string `json:"page_token,omitempty" jsonschema:"next_page_token from the previous page with the same parent and options"`
+}
+
 type GetProductOfferArgs struct {
 	ProductOffersArgs
 	OfferID string `json:"offer_id" jsonschema:"the offer ID from play_product_offers"`
@@ -29,6 +35,7 @@ type ProductOffersResult struct {
 	PurchaseOptionID string         `json:"purchase_option_id"`
 	Offers           []ProductOffer `json:"offers"`
 	Truncated        bool           `json:"truncated"`
+	NextPageToken    string         `json:"next_page_token,omitempty"`
 }
 
 type ProductOffer struct {
@@ -43,6 +50,7 @@ type ProductOffer struct {
 	ReleaseTime         string            `json:"release_time,omitempty"`
 	PriceChangeBehavior string            `json:"price_change_behavior,omitempty"`
 	RedemptionLimit     string            `json:"redemption_limit,omitempty"`
+	RegionCount         int               `json:"region_count"`
 	RegionalConfigs     []json.RawMessage `json:"regional_pricing_and_availability_configs,omitempty"`
 	OfferTags           json.RawMessage   `json:"offer_tags,omitempty"`
 	RegionsVersion      string            `json:"regions_version,omitempty"`
@@ -64,7 +72,7 @@ func (r ProductOffersResult) tableRows() ([]json.RawMessage, []string) {
 	for _, o := range r.Offers {
 		rows = append(rows, jsonRow(map[string]any{
 			"product_id": o.ProductID, "purchase_option_id": o.PurchaseOptionID, "offer_id": o.OfferID,
-			"kind": o.Kind, "state": o.State, "region_count": len(o.RegionalConfigs),
+			"kind": o.Kind, "state": o.State, "region_count": o.RegionCount,
 		}))
 	}
 	return rows, []string{"product_id", "purchase_option_id", "offer_id", "kind", "state", "region_count"}
@@ -131,7 +139,7 @@ func (a ProductOffersArgs) decodeOffer(raw json.RawMessage) (ProductOffer, error
 	}
 	out := ProductOffer{
 		PackageName: p.PackageName, ProductID: p.ProductID, PurchaseOptionID: p.PurchaseOptionID, OfferID: p.OfferID,
-		State: p.State, Kind: "unknown", RegionalConfigs: p.RegionalConfigs, OfferTags: p.OfferTags, RegionsVersion: p.RegionsVersion.Version,
+		State: p.State, Kind: "unknown", RegionCount: len(p.RegionalConfigs), RegionalConfigs: p.RegionalConfigs, OfferTags: p.OfferTags, RegionsVersion: p.RegionsVersion.Version,
 	}
 	for kind, terms := range map[string]*offerTerms{"discounted": p.Discounted, "pre_order": p.PreOrder, "game_reward": p.GameReward} {
 		if terms == nil {
@@ -156,20 +164,23 @@ type productOfferPage struct {
 }
 
 func runProductOffers(ctx context.Context, c *Client, args ProductOffersArgs) (ProductOffersResult, error) {
+	return c.listProductOffers(ctx, productOfferPageArgs{ProductOffersArgs: args}, false)
+}
+
+// MCP callers page through compact summaries or request a single detailed
+// offer per page. The CLI and dependency checks walk the full collection.
+func runProductOfferPage(ctx context.Context, c *Client, args productOfferPageArgs) (ProductOffersResult, error) {
+	return c.listProductOffers(ctx, args, true)
+}
+
+// A page from the middle or end is also incomplete. Only a walk starting
+// at the beginning and reaching the end can rule out dependent offers.
+func (c *Client) listProductOffers(ctx context.Context, args productOfferPageArgs, singlePage bool) (ProductOffersResult, error) {
 	parent, err := args.resolve(c)
 	if err != nil {
 		return ProductOffersResult{}, err
 	}
-	result, err := c.listProductOffers(ctx, parent)
-	if err != nil {
-		return ProductOffersResult{}, toolError("product_offers", err)
-	}
-	return result, nil
-}
-
-// Keep the completeness flag with the offers. Dependency checks must reject
-// a truncated walk even if the returned prefix contains no active offers.
-func (c *Client) listProductOffers(ctx context.Context, parent ProductOffersArgs) (ProductOffersResult, error) {
+	summary := singlePage && !args.IncludeDetails && !args.IncludeRaw
 	out := ProductOffersResult{
 		PackageName: parent.PackageName, ProductID: parent.ProductID, PurchaseOptionID: parent.PurchaseOptionID,
 		Offers: []ProductOffer{},
@@ -177,6 +188,14 @@ func (c *Client) listProductOffers(ctx context.Context, parent ProductOffersArgs
 	seen := map[string]bool{}
 	truncated, err := eachPage(func(token string) (string, bool, error) {
 		query := url.Values{}
+		if singlePage {
+			token = args.PageToken
+			if summary {
+				query.Set("pageSize", "50")
+			} else {
+				query.Set("pageSize", "1")
+			}
+		}
 		if token != "" {
 			query.Set("pageToken", token)
 		}
@@ -196,16 +215,26 @@ func (c *Client) listProductOffers(ctx context.Context, parent ProductOffersArgs
 				return "", false, fmt.Errorf("duplicate offer %s — retry the offer list", offer.OfferID)
 			}
 			seen[offer.OfferID] = true
+			if summary {
+				offer = ProductOffer{
+					PackageName: offer.PackageName, ProductID: offer.ProductID, PurchaseOptionID: offer.PurchaseOptionID,
+					OfferID: offer.OfferID, Kind: offer.Kind, State: offer.State, RegionCount: offer.RegionCount,
+				}
+			}
 			out.Offers = append(out.Offers, offer)
+		}
+		if singlePage {
+			out.NextPageToken = page.next()
+			return "", false, nil
 		}
 		return page.next(), true, nil
 	})
 	if err != nil {
-		return ProductOffersResult{}, err
+		return ProductOffersResult{}, toolError("product_offers", err)
 	}
-	out.Truncated = truncated
+	out.Truncated = truncated || args.PageToken != "" || out.NextPageToken != ""
 	// An empty collection alone doesn't establish that the parent exists.
-	if !truncated && len(out.Offers) == 0 {
+	if !out.Truncated && len(out.Offers) == 0 {
 		product, err := runGetProduct(ctx, c, GetProductArgs{PackageName: parent.PackageName, ProductID: parent.ProductID})
 		if err != nil {
 			return ProductOffersResult{}, fmt.Errorf("verify empty offer list: %w", err)
