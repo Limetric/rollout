@@ -167,6 +167,9 @@ rollout play subscriptions --format table
 # Inspect one product's buy and rent options before changing prices
 rollout play product get --id premium --format json
 
+# Quote local prices without changing the catalogue
+rollout play convert-region-prices --price USD:4.99 --format table
+
 # Change the buy price in India and the US, leaving rentals alone
 rollout play product set-prices --id premium --purchase-option buy \
   --price IN:INR:199 --price US:USD:4.99
@@ -310,6 +313,7 @@ Monetization:
 | Tool | What it does |
 | --- | --- |
 | `play_products` | In-app products: legacy managed products and one-time products, merged |
+| `play_convert_region_prices` | Quote local prices, tax amounts and other-region defaults from one source price |
 | `play_get_product` | Inspect a one-time product by ID, including all purchase options and regional prices |
 | `play_subscriptions` | Subscriptions with their base plans and offers inlined |
 | `play_subscription` | One subscription in detail |
@@ -431,7 +435,22 @@ Subscriptions are deliberately absent from it: Google's guidance is that
 `inappproducts` must no longer be used to read them, and a flat product row
 cannot represent base plans and offers. `play_subscriptions` returns those.
 
-For regional prices, pass one `--price REGION:CURRENCY:AMOUNT` per region.
+**Price quotes.** Run `rollout play convert-region-prices --price USD:4.99`
+or call `play_convert_region_prices` with `{"price":"USD:4.99"}`. Use one
+uppercase currency code and a positive decimal with up to nine fractional
+digits. Override the configured app with `--package` or `package_name`.
+Enter the amount **before tax**. [Play's conversion API](https://developers.google.com/android-publisher/api-ref/rest/v3/monetization/convertRegionPrices)
+uses the default product tax category for this request. A product with a
+different category may have different local prices and taxes. The quote
+leaves the catalogue unchanged and creates no confirmation token.
+
+JSON includes the `source` price, `regions_version` and prices sorted by region
+code. Each local price includes tax. The `tax_amount` field shows how much
+when Play provides it. The `other_regions.usd` and `other_regions.eur`
+defaults exclude tax. Missing values appear as `null` in JSON or
+`unavailable` in table and CSV output.
+
+**Price changes.** Pass one `--price REGION:CURRENCY:AMOUNT` per region.
 Use the region's existing currency and a positive decimal amount with up to
 nine fractional digits. The CLI and MCP use the configured app unless you
 supply `--package` or `package_name`. A duplicate or unknown region, missing
