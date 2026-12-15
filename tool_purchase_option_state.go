@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 
@@ -116,6 +117,10 @@ func (i purchaseOptionStateIntent) snapshot(ctx context.Context, c *Client, pkg 
 func (s purchaseOptionSnapshot) preview(path, state string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s %s purchase option %s\nState: %s → %s.\n", verbFor(state), s.Kind, path, s.State, apiStateFor(state))
+	if state == stateActive && s.State == "DRAFT" && s.Kind == "buy" &&
+		!slices.ContainsFunc(s.Offers, func(o ProductOffer) bool { return o.Kind == "pre_order" }) {
+		b.WriteString("Warning: activating without a pre-order permanently prevents adding one to this option, even after deactivation. Configure the pre-order first if you plan to offer one. Otherwise, a future pre-order requires a new one-time product and purchase option.\n")
+	}
 	if s.State == "INACTIVE_PUBLISHED" {
 		b.WriteString("This migrated option is still exposed by Play Billing for backwards compatibility, but cannot currently be purchased. Reactivation makes it purchasable again where available.\n")
 	}

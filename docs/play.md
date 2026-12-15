@@ -537,6 +537,10 @@ Override the configured app with `--package` or `package_name`.
 
 - `active` activates a `DRAFT`, `INACTIVE` or `INACTIVE_PUBLISHED` option.
   Confirm once. Regional availability and offer schedules still apply.
+  If you plan to offer pre-orders, configure one before first activating a
+  draft buy option. [Play prevents adding a pre-order later](https://support.google.com/googleplay/android-developer/answer/16430488?hl=en)
+  if you activate without one. Even after deactivation, you would need a
+  new one-time product and purchase option.
 - `inactive` stops new purchases through an `ACTIVE` option and its offers.
   Confirm twice. An active pre-order blocks deactivation. Rollout never
   cancels it automatically.

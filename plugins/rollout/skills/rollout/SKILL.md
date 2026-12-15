@@ -216,7 +216,9 @@ misleading:
   pricing changes, preview again. Never substitute pre-order cancellation
   for deletion.
 - **`product purchase-option set-state` affects every offer under the option.**
-  Check the complete offer list and the buy or rent kind. Activation takes
+  Check the complete offer list and the buy or rent kind. Configure any
+  planned pre-order before activating a draft buy option. Activating without
+  one permanently prevents adding a pre-order to that option. Activation takes
   one confirmation. Deactivation takes two and stops new purchases through
   that option. An active pre-order blocks deactivation. Never cancel it
   automatically. A migrated `INACTIVE_PUBLISHED` option remains visible to

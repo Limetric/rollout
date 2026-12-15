@@ -413,3 +413,32 @@ func TestSetPurchaseOptionStatePreOrderAtFinalConfirmation(t *testing.T) {
 		t.Fatalf("final confirmation = %+v, err = %v, calls = %v", res, err, api.calls())
 	}
 }
+
+func TestSetPurchaseOptionStatePreOrderWarning(t *testing.T) {
+	draft := optionWithState("DRAFT")
+	rent := strings.Replace(draft, `"buyOption":{}`, `"rentOption":{"rentalPeriod":"P2D"}`, 1)
+	preorder := strings.Replace(futurePreOrderDraft(), "early", "launch", 1)
+	for _, tc := range []struct {
+		name, product, state string
+		pages                []string
+		warn                 bool
+	}{
+		{"empty", draft, "active", nil, true},
+		{"discount only", draft, "active", []string{draftDiscount}, true},
+		{"pre-order on second page", draft, "active", []string{draftDiscount, preorder}, false},
+		{"rent", rent, "active", nil, false},
+		{"reactivation", optionWithState("INACTIVE"), "active", nil, false},
+		{"deactivation", preOrderProduct, "inactive", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			isolateState(t)
+			api := optionStateFake{product: tc.product, pages: tc.pages}.server(t)
+			result := previewOptionState(t, newTestClient(t, api), api, optionStateArgs(tc.state), max(1, len(tc.pages)))
+			for _, term := range []string{"permanently prevents", "even after deactivation", "Configure the pre-order first", "new one-time product and purchase option"} {
+				if strings.Contains(result.Preview, term) != tc.warn {
+					t.Fatalf("expected %q present=%v in %s", term, tc.warn, result.Preview)
+				}
+			}
+		})
+	}
+}
