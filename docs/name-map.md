@@ -80,6 +80,7 @@ it shares a handler with (`Annotations: mcpTool("halt_release")`), and
 | CLI | MCP |
 | --- | --- |
 | `rollout play products` | `play_products` |
+| `rollout play convert-region-prices` | `play_convert_region_prices` |
 | `rollout play product get` | `play_get_product` |
 | `rollout play product set` | `play_update_product` |
 | `rollout play product set-prices` | `play_set_product_prices` |

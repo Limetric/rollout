@@ -167,6 +167,7 @@ rollout play products --format table            # managed and one-time products
 rollout play product get --id premium           # one-time product and options
 rollout play subscriptions --format table       # base plans and offers inlined
 rollout play subscription get --id premium
+rollout play convert-region-prices --price USD:4.99 --format table
 
 rollout play product set --sku coins_100 --from-file product.json
 rollout play product set-prices --id premium --purchase-option buy --price IN:INR:199
@@ -178,7 +179,10 @@ rollout play subscription offer set-state --id premium --base-plan monthly --off
 Things to get right here, because the API is unforgiving and the words are
 misleading:
 
-- Both price commands change only the named regions. Repeat `--price REGION:CURRENCY:AMOUNT`
+- `convert-region-prices` quotes a single source price without staging a
+  write. Local prices include tax. USD and EUR other-region defaults exclude
+  tax. Never apply the quote automatically.
+- Both `set-prices` commands change only the named regions. Repeat `--price REGION:CURRENCY:AMOUNT`
   for each region, using its current currency. Show the old and new prices.
   If a requested price changes, preview again and get fresh approval.
 - **`product set-prices` targets one existing one-time product option.**
@@ -265,7 +269,8 @@ Every command below is `rollout play <command>`; the shared ones (`confirm`,
 
 **Reads**: `apps`, `tracks`, `releases`, `artifacts`, `listing`, `images`,
 `details`, `testers`, `countries`, `device-tiers`, `users`, `edit status`,
-`products`, `product get`, `subscriptions`, `subscription get`, `reviews`, `review get`,
+`products`, `product get`, `convert-region-prices`, `subscriptions`,
+`subscription get`, `reviews`, `review get`,
 `vitals`, `vitals summary`, `errors`, `error reports`, `anomalies`,
 `reports list`, `reports get`, `reports installs`, `reports ratings`.
 

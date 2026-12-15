@@ -37,7 +37,21 @@ type regionPriceChange struct {
 
 var regionsVersionPattern = regexp.MustCompile(`^[0-9]{4}/(0[1-9]|1[0-2])$`)
 
-var regionalPricePattern = regexp.MustCompile(`^([A-Z]{2}):([A-Z]{3}):([0-9]+)(?:\.([0-9]{1,9}))?$`)
+var moneyPattern = regexp.MustCompile(`^([A-Z]{3}):([0-9]+)(?:\.([0-9]{1,9}))?$`)
+var priceRegionPattern = regexp.MustCompile(`^[A-Z]{2}$`)
+
+func parsePrice(value string) (regionalMoney, error) {
+	parts := moneyPattern.FindStringSubmatch(value)
+	if parts == nil {
+		return regionalMoney{}, fmt.Errorf("invalid price %q — use CURRENCY:AMOUNT with up to 9 decimal places, e.g. USD:4.99", value)
+	}
+	units, err := strconv.ParseInt(parts[2], 10, 64)
+	nanos, _ := strconv.Atoi((parts[3] + "000000000")[:9])
+	if err != nil || units == 0 && nanos == 0 {
+		return regionalMoney{}, fmt.Errorf("invalid amount in %q — use a positive price within Play's Money range", value)
+	}
+	return regionalMoney{parts[1], units, int32(nanos)}, nil
+}
 
 func parseRegionalPrices(entries []string) ([]regionPriceChange, error) {
 	if len(entries) == 0 {
@@ -46,21 +60,19 @@ func parseRegionalPrices(entries []string) ([]regionPriceChange, error) {
 	var changes []regionPriceChange
 	seen := map[string]bool{}
 	for _, entry := range entries {
-		parts := regionalPricePattern.FindStringSubmatch(entry)
-		if parts == nil {
+		region, value, _ := strings.Cut(entry, ":")
+		if !priceRegionPattern.MatchString(region) {
 			return nil, fmt.Errorf("invalid price %q — use REGION:CURRENCY:AMOUNT with up to 9 decimal places, e.g. US:USD:4.99", entry)
 		}
-		region := parts[1]
+		price, err := parsePrice(value)
+		if err != nil {
+			return nil, fmt.Errorf("invalid regional price %q — use REGION:CURRENCY:AMOUNT: %w", entry, err)
+		}
 		if seen[region] {
 			return nil, fmt.Errorf("duplicate region %s — specify each price once", region)
 		}
 		seen[region] = true
-		units, err := strconv.ParseInt(parts[3], 10, 64)
-		nanos, _ := strconv.Atoi((parts[4] + "000000000")[:9])
-		if err != nil || units == 0 && nanos == 0 {
-			return nil, fmt.Errorf("invalid amount in %q — use a positive price within Play's Money range", entry)
-		}
-		changes = append(changes, regionPriceChange{Region: region, After: regionalMoney{parts[2], units, int32(nanos)}})
+		changes = append(changes, regionPriceChange{Region: region, After: price})
 	}
 	return changes, nil
 }

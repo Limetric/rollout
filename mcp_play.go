@@ -78,6 +78,10 @@ func registerPlayTools(ctx context.Context, reg *toolRegistrar) error {
 
 	// --- monetization ---
 
+	addTool(reg, client, "convert_region_prices",
+		"Quote a price in Play regions, including tax and other-region defaults. Does not update the catalogue.",
+		runConvertRegionPrices)
+
 	addTool(reg, client, "products",
 		"List an app's in-app products: legacy managed products and the newer one-time products, merged into one list with each row naming the API it came from. Subscriptions are deliberately not here — they have base plans and offers that this shape cannot represent, so read them with play_subscriptions.",
 		runProducts)

@@ -41,6 +41,7 @@ var playPlatform = registerPlatform(&Platform{
 		editCmd,
 
 		// Monetization.
+		convertRegionPricesCmd,
 		productsCmd,
 		productCmd,
 		subscriptionsCmd,
