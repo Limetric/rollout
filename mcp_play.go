@@ -86,6 +86,14 @@ func registerPlayTools(ctx context.Context, reg *toolRegistrar) error {
 		"List an app's in-app products: legacy managed products and the newer one-time products, merged into one list with each row naming the API it came from. Subscriptions are deliberately not here — they have base plans and offers that this shape cannot represent, so read them with play_subscriptions.",
 		runProducts)
 
+	addTool(reg, client, "product_offers",
+		"List offers under one product purchase option. A truncated result is incomplete and cannot establish that an offer is absent.",
+		runProductOffers)
+
+	addTool(reg, client, "get_product_offer",
+		"Read one offer by product, purchase option and offer ID, including regional terms.",
+		runGetProductOffer)
+
 	addTool(reg, client, "get_product",
 		"Read a modern one-time product by ID, including listings, purchase options, regional prices and availability. Use play_products for legacy managed products.",
 		runGetProduct)

@@ -372,3 +372,42 @@ func TestGetProductMCPRegionalOutput(t *testing.T) {
 		}
 	}
 }
+
+func TestProductOfferMCP(t *testing.T) {
+	clearPlayEnv(t)
+	api := newFakePlayAPI(t, func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, 200, `{"oneTimeProductOffers":[`+discountedOfferJSON+`]}`)
+	})
+	t.Setenv("PLAY_API_BASE_URL", api.URL)
+	t.Setenv("PLAY_PACKAGE_NAME", "com.example.app")
+	original := configPath
+	configPath = writeConfig(t, "")
+	t.Cleanup(func() { configPath = original })
+	cs := connectTestMCP(t, func(ctx context.Context, server *mcp.Server) error {
+		return registerPlatformsOn(ctx, server, []*Platform{playPlatform})
+	})
+	for _, name := range []string{"play_product_offers", "play_get_product_offer"} {
+		args := map[string]any{"product_id": "premium", "purchase_option_id": "buy-now"}
+		if name == "play_get_product_offer" {
+			args["offer_id"] = "sale"
+		}
+		for _, raw := range []bool{false, true} {
+			if raw {
+				args["include_raw"] = true
+			}
+			res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: args})
+			if err != nil || res.IsError {
+				t.Fatalf("%s: %v, %v", name, res, err)
+			}
+			data, err := json.Marshal(res.StructuredContent)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, s := range []string{string(data), res.Content[0].(*mcp.TextContent).Text} {
+				if !strings.Contains(s, `"offer_id":"sale"`) || !strings.Contains(s, `"absoluteDiscount"`) || strings.Contains(s, `"extra":true`) != raw {
+					t.Errorf("%s include_raw=%t: %s", name, raw, s)
+				}
+			}
+		}
+	}
+}

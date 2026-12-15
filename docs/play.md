@@ -167,6 +167,10 @@ rollout play subscriptions --format table
 # Inspect one product's buy and rent options before changing prices
 rollout play product get --id premium --format json
 
+# List offers for the buy option and inspect one by ID
+rollout play product offers --id premium --purchase-option buy --format table
+rollout play product offer get --id premium --purchase-option buy --offer sale
+
 # Quote local prices without changing the catalogue
 rollout play convert-region-prices --price USD:4.99 --format table
 
@@ -315,6 +319,8 @@ Monetization:
 | `play_products` | In-app products: legacy managed products and one-time products, merged |
 | `play_convert_region_prices` | Quote local prices, tax amounts and other-region defaults from one source price |
 | `play_get_product` | Inspect a one-time product by ID, including all purchase options and regional prices |
+| `play_product_offers` | List offers for one buy or rent option on a one-time product |
+| `play_get_product_offer` | Inspect one offer by product, purchase option and offer ID |
 | `play_subscriptions` | Subscriptions with their base plans and offers inlined |
 | `play_subscription` | One subscription in detail |
 | `play_update_product` | Create or update a managed product (previews per-region price deltas) |
@@ -493,6 +499,24 @@ for future regions stay intact. Rollout serializes confirmations for the
 same package and product across processes sharing a state directory, even
 for different options. Avoid concurrent edits from Play Console, external
 tools or a different state directory. They can race the final read and write.
+
+**One-time product offers.** Each buy or rent option has its own offers.
+Find the exact option ID with `product get`, then use
+[`product offers`](#everyday-commands) or call `play_product_offers` with
+`{"product_id":"premium","purchase_option_id":"buy"}`. To inspect one offer,
+use `product offer get` or call `play_get_product_offer` with
+`{"product_id":"premium","purchase_option_id":"buy","offer_id":"sale"}`.
+Both reads use the configured app unless you pass `--package` or `package_name`.
+
+Use table or CSV for a summary. JSON and MCP include offer kind and state,
+dates, redemption limits, regional terms, tags and version when available.
+CLI JSON includes the raw offer data. Add `"include_raw":true` to either
+MCP request for the same detail. Unknown offer kinds always include the
+raw object so their settings remain accessible.
+
+An empty list means the selected option has no offers. An unknown parent
+or a failed page returns an error. If `truncated` is true, the list is
+incomplete. Never use a partial list to rule out dependent offers.
 
 **Subscriptions.** A subscription is three levels deep — subscription → base
 plan → offer — and only the first two arrive together. Offers are fetched
