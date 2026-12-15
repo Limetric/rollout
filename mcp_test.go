@@ -372,3 +372,111 @@ func TestGetProductMCPRegionalOutput(t *testing.T) {
 		}
 	}
 }
+
+func TestProductOfferMCP(t *testing.T) {
+	clearPlayEnv(t)
+	api := newFakePlayAPI(t, func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, 200, `{"oneTimeProductOffers":[`+discountedOfferJSON+`]}`)
+	})
+	t.Setenv("PLAY_API_BASE_URL", api.URL)
+	t.Setenv("PLAY_PACKAGE_NAME", "com.example.app")
+	original := configPath
+	configPath = writeConfig(t, "")
+	t.Cleanup(func() { configPath = original })
+	cs := connectTestMCP(t, func(ctx context.Context, server *mcp.Server) error {
+		return registerPlatformsOn(ctx, server, []*Platform{playPlatform})
+	})
+	for _, name := range []string{"play_product_offers", "play_get_product_offer"} {
+		args := map[string]any{"product_id": "premium", "purchase_option_id": "buy-now"}
+		if name == "play_get_product_offer" {
+			args["offer_id"] = "sale"
+		}
+		for _, raw := range []bool{false, true} {
+			if raw {
+				args["include_raw"] = true
+			}
+			res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: args})
+			if err != nil || res.IsError {
+				t.Fatalf("%s: %v, %v", name, res, err)
+			}
+			data, err := json.Marshal(res.StructuredContent)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, s := range []string{string(data), res.Content[0].(*mcp.TextContent).Text} {
+				if !strings.Contains(s, `"offer_id":"sale"`) || strings.Contains(s, `"absoluteDiscount"`) != (raw || name == "play_get_product_offer") || strings.Contains(s, `"extra":true`) != raw {
+					t.Errorf("%s include_raw=%t: %s", name, raw, s)
+				}
+			}
+		}
+	}
+}
+
+func TestProductOfferMCPInventory(t *testing.T) {
+	clearPlayEnv(t)
+	var regions, offers []string
+	for i := range 150 {
+		code := string([]byte{'A' + byte(i/26), 'A' + byte(i%26)})
+		regions = append(regions, `{"regionCode":"`+code+`","availability":"AVAILABLE","absoluteDiscount":{"currencyCode":"USD","units":"1","nanos":1}}`)
+	}
+	for i := range 10 {
+		kind := "discountedOffer"
+		if i == 9 {
+			kind = "futureOffer"
+		}
+		offers = append(offers, `{`+offerParent+`,"offerId":"sale-`+string(rune('a'+i))+`","state":"ACTIVE","`+kind+`":{},"regionalPricingAndAvailabilityConfigs":[`+strings.Join(regions, ",")+`]}`)
+	}
+	api := newFakePlayAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.RawQuery {
+		case "pageSize=1":
+			writeJSON(w, 200, `{"oneTimeProductOffers":[`+offers[0]+`],"nextPageToken":"a+b/c="}`)
+		case "pageSize=1&pageToken=a%2Bb%2Fc%3D":
+			writeJSON(w, 200, `{"oneTimeProductOffers":[`+offers[1]+`]}`)
+		default:
+			writeJSON(w, 200, `{"oneTimeProductOffers":[`+strings.Join(offers, ",")+`]}`)
+		}
+	})
+	t.Setenv("PLAY_API_BASE_URL", api.URL)
+	t.Setenv("PLAY_PACKAGE_NAME", "com.example.app")
+	original := configPath
+	configPath = writeConfig(t, "")
+	t.Cleanup(func() { configPath = original })
+	cs := connectTestMCP(t, func(ctx context.Context, server *mcp.Server) error {
+		return registerPlatformsOn(ctx, server, []*Platform{playPlatform})
+	})
+	args := map[string]any{"product_id": "premium", "purchase_option_id": "buy-now"}
+	call := func() string {
+		t.Helper()
+		res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "play_product_offers", Arguments: args})
+		if err != nil || res.IsError {
+			t.Fatalf("call: %v, %v", res, err)
+		}
+		text := res.Content[0].(*mcp.TextContent).Text
+		structured, err := json.Marshal(res.StructuredContent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("text %d bytes, structured %d bytes", len(text), len(structured))
+		if len(text) > 50000 || len(structured) > 50000 {
+			t.Fatal("oversized offer inventory")
+		}
+		return text
+	}
+	summary := call()
+	if strings.Count(summary, `"region_count":150`) != 10 || !strings.Contains(summary, `"offer_id":"sale-j"`) || !strings.Contains(summary, `"kind":"unknown"`) || strings.Contains(summary, "absoluteDiscount") || strings.Contains(summary, `"raw"`) {
+		t.Fatal("incomplete or verbose summary")
+	}
+	args["include_details"] = true
+	first := call()
+	if !strings.Contains(first, `"next_page_token":"a+b/c="`) || !strings.Contains(first, `"truncated":true`) || strings.Count(first, "absoluteDiscount") != 150 {
+		t.Fatal("missing first detail page or continuation")
+	}
+	args["page_token"] = "a+b/c="
+	last := call()
+	if strings.Contains(last, "next_page_token") || !strings.Contains(last, `"offer_id":"sale-b"`) || !strings.Contains(last, `"truncated":true`) {
+		t.Fatal("last page must not claim to be the entire inventory")
+	}
+	if seen := api.seen(); len(seen) != 3 || seen[0].Query != "pageSize=50" {
+		t.Fatalf("requests = %v", api.calls())
+	}
+}

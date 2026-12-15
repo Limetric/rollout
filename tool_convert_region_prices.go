@@ -61,7 +61,6 @@ func (r ConvertRegionPricesResult) tableRows() ([]json.RawMessage, []string) {
 	return rows, []string{"source", "source_tax_basis", "product_tax_category", "regions_version", "region", "price", "tax_amount", "tax_basis"}
 }
 
-var quotePackagePattern = regexp.MustCompile(`^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*$`)
 var quoteCurrencyPattern = regexp.MustCompile(`^[A-Z]{3}$`)
 
 // A missing field is distinct from a returned zero tax amount.
@@ -79,7 +78,7 @@ func runConvertRegionPrices(ctx context.Context, c *Client, args ConvertRegionPr
 	if err != nil {
 		return empty, err
 	}
-	if !quotePackagePattern.MatchString(pkg) {
+	if !playPackagePattern.MatchString(pkg) {
 		return empty, fmt.Errorf("invalid package_name — pass --package com.example.app")
 	}
 	source, err := parsePrice(args.Price)

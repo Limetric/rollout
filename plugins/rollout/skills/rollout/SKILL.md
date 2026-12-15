@@ -165,6 +165,8 @@ everything in one edit — if any locale fails, none of it lands. Limits are tit
 ```bash
 rollout play products --format table            # managed and one-time products
 rollout play product get --id premium           # one-time product and options
+rollout play product offers --id premium --purchase-option buy
+rollout play product offer get --id premium --purchase-option buy --offer sale
 rollout play subscriptions --format table       # base plans and offers inlined
 rollout play subscription get --id premium
 rollout play convert-region-prices --price USD:4.99 --format table
@@ -186,6 +188,11 @@ misleading:
 - Both `set-prices` commands change only the named regions. Repeat `--price REGION:CURRENCY:AMOUNT`
   for each region, using its current currency. Show the old and new prices.
   If a requested price changes, preview again and get fresh approval.
+- `product offers` reads one buy or rent option at a time. Get its exact
+  ID from `product get`. If `truncated` is true, the list is incomplete.
+  Never conclude that an offer is absent from a partial list. In MCP,
+  pass each `next_page_token` back as `page_token` until absent. Use
+  `play_get_product_offer` for the regional terms of a specific offer.
 - **`product set-prices` targets one existing one-time product option.**
   Use `product get --id ID` to check the option ID, regional prices and
   availability. Always pass `--purchase-option`, even for a single option.
@@ -199,7 +206,7 @@ misleading:
   already on the base plan keeps their subscription and keeps being billed. Say
   this to the user before they confirm — it is the assumption they will have
   wrong. Deactivating a base plan takes **two** confirmations.
-- **An offer is only live while its base plan is active**, so activating an
+- **A subscription offer is only live while its base plan is active**, so activating an
   offer under an inactive plan does nothing visible.
 - **`product set` replaces a legacy managed product's entire price map.** A
   region missing from the JSON file loses its price. The preview lists every
@@ -270,7 +277,8 @@ Every command below is `rollout play <command>`; the shared ones (`confirm`,
 
 **Reads**: `apps`, `tracks`, `releases`, `artifacts`, `listing`, `images`,
 `details`, `testers`, `countries`, `device-tiers`, `users`, `edit status`,
-`products`, `product get`, `convert-region-prices`, `subscriptions`,
+`products`, `product get`, `product offers`, `product offer get`,
+`convert-region-prices`, `subscriptions`,
 `subscription get`, `reviews`, `review get`,
 `vitals`, `vitals summary`, `errors`, `error reports`, `anomalies`,
 `reports list`, `reports get`, `reports installs`, `reports ratings`.
