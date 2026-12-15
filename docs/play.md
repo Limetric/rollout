@@ -171,6 +171,11 @@ rollout play product get --id premium --format json
 rollout play product offers --id premium --purchase-option buy --format table
 rollout play product offer get --id premium --purchase-option buy --offer sale
 
+# Cancel an active pre-order and all its pending orders before release
+rollout play product offer cancel --id premium --purchase-option buy --offer preorder
+rollout confirm <first-token>
+rollout confirm <second-token>
+
 # Quote local prices without changing the catalogue
 rollout play convert-region-prices --price USD:4.99 --format table
 
@@ -326,6 +331,7 @@ Monetization:
 | `play_get_product` | Inspect a one-time product by ID, including all purchase options and regional prices |
 | `play_product_offers` | List offers for one buy or rent option on a one-time product |
 | `play_get_product_offer` | Inspect one offer by product, purchase option and offer ID |
+| `play_cancel_product_offer` | Cancel an active pre-order before release and all associated pending orders (two confirmations) |
 | `play_subscriptions` | Subscriptions with their base plans and offers inlined |
 | `play_subscription` | One subscription in detail |
 | `play_update_product` | Create or update a managed product (previews per-region price deltas) |
@@ -439,7 +445,7 @@ decides what can write to it.
 | Resource | Holds | Written by |
 | --- | --- | --- |
 | `inappproducts` | Managed products (the original catalogue) | `play_update_product` |
-| `monetization.oneTimeProducts` | One-time products with purchase options | `play_set_product_prices` |
+| `monetization.oneTimeProducts` | One-time products with purchase options and offers | `play_set_product_prices`, `play_cancel_product_offer` |
 | `monetization.subscriptions` | Subscriptions, their base plans, and offers | `play_set_base_plan_prices`, `play_set_base_plan_state`, `play_set_offer_state`, `play_delete_subscription_offer` |
 
 `play_products` reads the first two and tags every row with its source.
@@ -501,10 +507,11 @@ preview if the option disappears, its kind or the regions version changes,
 or any requested price or currency changes, even one that matched at preview.
 
 Only the selected prices change. Other options, availability and defaults
-for future regions stay intact. Rollout serializes confirmations for the
-same package and product across processes sharing a state directory, even
-for different options. Avoid concurrent edits from Play Console, external
-tools or a different state directory. They can race the final read and write.
+for future regions stay intact. Price changes and pre-order cancellations
+share a lock for the same package and product across processes using one
+state directory, even for different options. Avoid concurrent edits from
+Play Console, external tools or a different state directory. They can race
+the final read and write.
 
 **One-time product offers.** Each buy or rent option has its own offers.
 Find the exact option ID with `product get`, then use
@@ -530,6 +537,24 @@ options until no token remains, even if a page is empty. A page with
 `truncated: true` is only part of the inventory, including the final page
 of a multi-page result. Only a complete walk can establish that an offer
 is absent. An unknown parent or a failed page returns an error.
+
+**Cancelling a pre-order.** Rollout requires an active pre-order on an active
+purchase option before release. **Play cancels all pending orders associated with that offer.**
+The preview gives no order count. Use the [CLI example](#everyday-commands)
+or call `play_cancel_product_offer` with
+`{"product_id":"premium","purchase_option_id":"buy","offer_id":"preorder"}`.
+Override the configured app with `--package` or `package_name`.
+
+Check the package, product, option, offer, state and release time in both
+warnings. The first confirmation returns a second token. Over MCP, call the
+same tool with `{"confirm":"<first-token>"}`, then review the warning before
+calling it with `{"confirm":"<second-token>"}`.
+
+Only the second confirmation can submit the cancellation. Rollout rereads
+the parent and offer and rechecks eligibility, timing, state and pricing.
+If those changed, start with a fresh preview. Rollout sends the cancellation
+directly to Play once. Changes can take time to appear. If the result is
+unclear, check the offer with `product offer get` before taking further action.
 
 **Subscriptions.** A subscription is three levels deep — subscription → base
 plan → offer — and only the first two arrive together. Offers are fetched

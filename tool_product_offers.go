@@ -286,6 +286,8 @@ func productOfferFlags(cmd *cobra.Command, args *ProductOffersArgs, format *stri
 	cmd.Flags().StringVar(&args.PurchaseOptionID, "purchase-option", "", "buy or rent purchase option ID")
 }
 
+var productOfferCmd = &cobra.Command{Use: "offer", Short: "Inspect or manage a one-time product offer"}
+
 func init() {
 	var list ProductOffersArgs
 	var get GetProductOfferArgs
@@ -296,7 +298,6 @@ func init() {
 			return runPlayRead(cmd, list, listFormat, runProductOffers)
 		},
 	}
-	offer := &cobra.Command{Use: "offer", Short: "Inspect a one-time product offer"}
 	read := &cobra.Command{
 		Use: "get", Short: "Inspect one offer by ID", Args: cobra.NoArgs, Annotations: mcpTool("get_product_offer"),
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -306,6 +307,6 @@ func init() {
 	productOfferFlags(offers, &list, &listFormat)
 	productOfferFlags(read, &get.ProductOffersArgs, &getFormat)
 	read.Flags().StringVar(&get.OfferID, "offer", "", "offer ID")
-	offer.AddCommand(read)
-	productCmd.AddCommand(offers, offer)
+	productOfferCmd.AddCommand(read)
+	productCmd.AddCommand(offers, productOfferCmd)
 }

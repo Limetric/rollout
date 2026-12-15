@@ -90,6 +90,10 @@ func registerPlayTools(ctx context.Context, reg *toolRegistrar) error {
 		"List offer IDs, kinds, states and region counts for one purchase option. Follow next_page_token until absent. Use play_get_product_offer for regional terms.",
 		runProductOfferPage)
 
+	addTool(reg, client, "cancel_product_offer",
+		"Cancel an active one-time product pre-order before release. Play cancels all associated pending orders. Preview first, then confirm twice.",
+		runCancelProductOffer)
+
 	addTool(reg, client, "get_product_offer",
 		"Read one offer by product, purchase option and offer ID, including regional terms.",
 		runGetProductOffer)

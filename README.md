@@ -37,7 +37,7 @@ You (or the agent) apply it on purpose, or it expires.
 
 | Platform | Setup guide | Surface |
 | --- | --- | --- |
-| Google Play | [`docs/play.md`](docs/play.md) | 60 tools — tracks, releases, listings, in-app products and subscriptions, reviews, Android vitals, and the CSV report exports |
+| Google Play | [`docs/play.md`](docs/play.md) | 61 tools — tracks, releases, listings, in-app products and subscriptions, reviews, Android vitals, and the CSV report exports |
 
 The platform registry exists so a second store (App Store Connect is the
 obvious one) is a new file rather than an edit to the shared auth, config, and
@@ -171,7 +171,8 @@ release it names, so an in-progress rollout is never dropped by a write that
 didn't mention it. Monetization writes go directly to Play. Irreversible
 operations such as deleting a draft subscription offer, a listing or an
 image type require a second confirmation. So do halting a rollout and
-completing a production rollout.
+completing a production rollout. Cancelling a pre-order offer also requires
+two confirmations because Play cancels all associated pending orders.
 
 Guard rails are optional and off by default — a production lock, a rollout
 percentage ceiling, a blocked-operations list — and they're re-checked at

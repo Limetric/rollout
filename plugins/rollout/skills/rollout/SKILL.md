@@ -73,7 +73,8 @@ Re-running the original command with `--confirm <token>` works too. Tokens last
 **Destructive operations return a second token that must be confirmed once
 more**: halting a rollout, completing a production rollout, deleting a store
 listing, deleting a whole image type, deactivating a subscription base plan,
-deleting a draft subscription offer, revoking a grant, and removing a user.
+deleting a draft subscription offer, cancelling a pre-order offer, revoking
+a grant, and removing a user.
 Get the user's approval for each confirmation.
 
 Never skip the preview, never guess a token, and never confirm a write the user
@@ -167,6 +168,7 @@ rollout play products --format table            # managed and one-time products
 rollout play product get --id premium           # one-time product and options
 rollout play product offers --id premium --purchase-option buy
 rollout play product offer get --id premium --purchase-option buy --offer sale
+rollout play product offer cancel --id premium --purchase-option buy --offer preorder
 rollout play subscriptions --format table       # base plans and offers inlined
 rollout play subscription get --id premium
 rollout play convert-region-prices --price USD:4.99 --format table
@@ -194,6 +196,11 @@ misleading:
   Never conclude that an offer is absent from a partial list. In MCP,
   pass each `next_page_token` back as `page_token` until absent. Use
   `play_get_product_offer` for the regional terms of a specific offer.
+- **`product offer cancel` cancels all associated pending orders.** Only an
+  active pre-order before release qualifies. Show the package, product,
+  option, offer, state, release time and impact before each of the two
+  confirmations. Never guess an order count. If the outcome is unclear,
+  inspect the offer before taking further action.
 - **`product set-prices` targets one existing one-time product option.**
   Use `product get --id ID` to check the option ID, regional prices and
   availability. Always pass `--purchase-option`, even for a single option.
@@ -294,7 +301,8 @@ Every command below is `rollout play <command>`; the shared ones (`confirm`,
 `release halt`, `release resume`, `release complete`, `promote`, `testers set`,
 `countries set`, `deobfuscation upload`, `listing set`, `listing delete`,
 `listing sync`, `images upload`, `images delete`, `details set`,
-`product set`, `product set-prices`, `subscription base-plan set-prices`, `subscription base-plan set-state`,
+`product set`, `product set-prices`, `product offer cancel`,
+`subscription base-plan set-prices`, `subscription base-plan set-state`,
 `subscription offer set-state`, `subscription offer delete`, `review reply`, `internal-share`,
 `device-tiers create`, `data-safety set`, `user invite`, `user grant`,
 `user revoke`, `user remove`.
