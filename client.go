@@ -173,6 +173,8 @@ type fetchOptions struct {
 	// maxBytes caps the response body; 0 takes it whole. A response past the
 	// cap is an error, never a truncation — half a CSV parses as a whole one.
 	maxBytes int64
+	// A destructive delete must have a definitive acknowledgement.
+	expectEmptyDelete bool
 }
 
 // fetch issues one request under the retry policy and returns the raw response
@@ -238,6 +240,12 @@ func (c *Client) fetch(ctx context.Context, rawURL, method string, query url.Val
 				}
 			}
 			return nil, apiErr
+		}
+		if opts.expectEmptyDelete && resp.StatusCode != http.StatusNoContent {
+			var ack map[string]json.RawMessage
+			if resp.StatusCode != http.StatusOK || json.Unmarshal(data, &ack) != nil || ack == nil || len(ack) != 0 {
+				return nil, fmt.Errorf("unexpected deletion response (HTTP %d) — verify the outcome in Play Console", resp.StatusCode)
+			}
 		}
 		return data, nil
 	}

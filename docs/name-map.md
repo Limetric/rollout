@@ -91,6 +91,7 @@ it shares a handler with (`Annotations: mcpTool("halt_release")`), and
 | `rollout play subscription base-plan set-prices` | `play_set_base_plan_prices` |
 | `rollout play subscription base-plan set-state` | `play_set_base_plan_state` |
 | `rollout play subscription offer set-state` | `play_set_offer_state` |
+| `rollout play subscription offer delete` | `play_delete_subscription_offer` |
 
 The state changes are the one place the noun-first / verb-first split does more
 than reorder words. On the CLI `activate` and `deactivate` would read as two
@@ -151,4 +152,6 @@ developer account id (`--developer-id`, `PLAY_DEVELOPER_ID`, or
 A write tool returns a preview and a confirm token on its first call. Apply it
 with `--confirm <token>` on the CLI, the `confirm` argument over MCP, or
 `rollout confirm <token>` from anywhere — the staged record names the platform
-that created it, so the token routes itself.
+that created it, so the token routes itself. For operations that require two
+confirmations, such as deleting a draft subscription offer, the first
+confirmation returns a new token. Only the second confirmation applies the write.
