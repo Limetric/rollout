@@ -37,7 +37,7 @@ You (or the agent) apply it on purpose, or it expires.
 
 | Platform | Setup guide | Surface |
 | --- | --- | --- |
-| Google Play | [`docs/play.md`](docs/play.md) | 67 tools — tracks, releases, listings, in-app products and subscriptions, reviews, Android vitals, and the CSV report exports |
+| Google Play | [`docs/play.md`](docs/play.md) | 68 tools — tracks, releases, listings, in-app products and subscriptions, reviews, Android vitals, and the CSV report exports |
 
 The platform registry exists so a second store (App Store Connect is the
 obvious one) is a new file rather than an edit to the shared auth, config, and
@@ -177,6 +177,8 @@ or deleting a one-time product's purchase option. Deleting a draft option
 with offers requires explicit `--cascade` approval for all its draft offers.
 Deleting a whole one-time product takes two confirmations and removes all
 its purchase options. Any remaining offer blocks product deletion.
+Deleting a subscription also requires two confirmations, no remaining
+offers and no history of a published base plan.
 Cancelling a pre-order offer also requires
 two confirmations because Play cancels all associated pending orders.
 

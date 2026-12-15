@@ -74,7 +74,7 @@ Re-running the original command with `--confirm <token>` works too. Tokens last
 more**: halting a rollout, completing a production rollout, deleting a store
 listing, deleting a whole image type, deactivating a subscription base plan
 or a one-time product purchase option, deleting a draft base plan,
-deleting a one-time product or a draft purchase option,
+deleting a subscription, a one-time product or a draft purchase option,
 deleting a draft offer on a subscription or one-time product, cancelling a
 pre-order offer, revoking a grant, and removing a user.
 Get the user's approval for each confirmation.
@@ -187,6 +187,7 @@ rollout play subscription base-plan set-state --id premium --base-plan monthly -
 rollout play subscription base-plan delete --id premium --base-plan monthly
 rollout play subscription offer set-state --id premium --base-plan monthly --offer intro --state active
 rollout play subscription offer delete --id premium --base-plan monthly --offer trial
+rollout play subscription delete --id premium
 ```
 
 Things to get right here, because the API is unforgiving and the words are
@@ -251,6 +252,12 @@ misleading:
   already on the base plan keeps their subscription and keeps being billed. Say
   this to the user before they confirm — it is the assumption they will have
   wrong. Deactivating a base plan takes **two** confirmations.
+- **`subscription delete` permanently removes the subscription and all
+  its base plans.** Check the app, listings, settings, plans and regional
+  terms. Any offer or incomplete inventory blocks deletion. There is no
+  cascade. Only subscriptions with no plans or all plans in `DRAFT` can
+  proceed. Play rejects any history of a published plan, even if it is now
+  inactive. Pause external edits and get approval for each confirmation.
 - **`subscription base-plan delete` permanently removes one draft plan.**
   Check the app, subscription, plan ID, state and regional prices. Any
   dependent offer or incomplete offer inventory blocks deletion. There is
@@ -348,6 +355,7 @@ Every command below is `rollout play <command>`; the shared ones (`confirm`,
 `product offer set-state`, `product offer cancel`,
 `product offer delete`, `subscription base-plan set-prices`, `subscription base-plan set-state`,
 `subscription base-plan delete`, `subscription offer set-state`, `subscription offer delete`,
+`subscription delete`,
 `review reply`, `internal-share`,
 `device-tiers create`, `data-safety set`, `user invite`, `user grant`,
 `user revoke`, `user remove`.

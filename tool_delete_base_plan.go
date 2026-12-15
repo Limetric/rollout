@@ -26,7 +26,21 @@ func (i deleteBasePlanIntent) path(pkg string) string {
 	return fmt.Sprintf("applications/%s/subscriptions/%s/basePlans/%s", pkg, i.ProductID, i.BasePlanID)
 }
 
-func appendBasePlanPrices(b *strings.Builder, plan map[string]any) error {
+func validateDeletionPlan(plan map[string]any, detail BasePlan) error {
+	types := 0
+	for _, key := range []string{"autoRenewingBasePlanType", "prepaidBasePlanType", "installmentsBasePlanType"} {
+		if plan[key] != nil {
+			types++
+		}
+	}
+
+	if types != 1 || detail.BillingPeriod == "" {
+		return fmt.Errorf("missing or ambiguous plan type or billing period — check Play Console")
+	}
+	return nil
+}
+
+func appendBasePlanPrices(b *strings.Builder, plan map[string]any, coverageOnly bool) error {
 	var pricing struct {
 		Regions []struct {
 			Code      string         `json:"regionCode"`
@@ -49,17 +63,29 @@ func appendBasePlanPrices(b *strings.Builder, plan map[string]any) error {
 	if len(pricing.Regions) == 0 {
 		return fmt.Errorf("missing regional configs — check the base plan in Play Console")
 	}
+	var available, unavailable []string
 	seen := map[string]bool{}
 	for _, r := range pricing.Regions {
 		if !priceRegionPattern.MatchString(r.Code) || seen[r.Code] || !validQuoteMoney(r.Price, "", false) || (r.Available && r.Price == nil) {
 			return fmt.Errorf("invalid or duplicate regional price for %q — check Play Console", r.Code)
 		}
 		seen[r.Code] = true
+		if coverageOnly {
+			if r.Available {
+				available = append(available, r.Code)
+			} else {
+				unavailable = append(unavailable, r.Code)
+			}
+			continue
+		}
 		price := "no price set"
 		if r.Price != nil {
 			price = r.Price.String()
 		}
 		fmt.Fprintf(b, "\n%s: %s, new subscribers: %t", r.Code, price, r.Available)
+	}
+	if coverageOnly {
+		fmt.Fprintf(b, "\nAvailable: %s. Unavailable: %s.", orNone(strings.Join(available, ",")), orNone(strings.Join(unavailable, ",")))
 	}
 	if f := pricing.Other; f != nil {
 		if !validQuoteMoney(&f.USD, "USD", false) || !validQuoteMoney(&f.EUR, "EUR", false) {
@@ -72,11 +98,13 @@ func appendBasePlanPrices(b *strings.Builder, plan map[string]any) error {
 
 // Keep blocker identities visible even on hosts that truncate large errors.
 // The subscription read provides complete phase details for larger inventories.
-func (i deleteBasePlanIntent) offerBlockers(pkg string, offers []SubscriptionOffer) error {
+func subscriptionOfferBlockers(pkg, productID string, plans map[string]bool, offers []SubscriptionOffer) error {
 	var ids, terms strings.Builder
 	const maxDetails = 9000
 	size := 0
-	for n, o := range offers {
+	seen := map[string]bool{}
+	for _, o := range offers {
+		key := o.BasePlanID + "/" + o.OfferID
 		var details struct {
 			Phases []struct {
 				Duration        string
@@ -85,15 +113,17 @@ func (i deleteBasePlanIntent) offerBlockers(pkg string, offers []SubscriptionOff
 			PackageName string `json:"packageName"`
 		}
 		if json.Unmarshal(o.Raw, &details) != nil || details.PackageName != pkg ||
-			o.ProductID != i.ProductID || o.BasePlanID != i.BasePlanID ||
+			o.ProductID != productID || !plans[o.BasePlanID] ||
 			!subscriptionChildID.MatchString(o.OfferID) || o.State == "" ||
-			(n > 0 && offers[n-1].OfferID == o.OfferID) {
+			seen[key] {
 			return fmt.Errorf("missing, duplicate or mismatched offer identity — check rollout play subscription get")
 		}
-		fmt.Fprintf(&ids, "\n%s (%s)", o.OfferID, o.State)
+		seen[key] = true
+		fmt.Fprintf(&ids, "\n%s (%s)", key, o.State)
 		for _, phase := range details.Phases {
 			fmt.Fprintf(&ids, " %dx%s", phase.RecurrenceCount, phase.Duration)
 		}
+		fmt.Fprintf(&ids, " [%d/%d]", o.AvailableRegions, o.RegionCount)
 		size += len(o.Raw) + 1
 		if size <= maxDetails {
 			fmt.Fprintf(&terms, "\n%s", o.Raw)
@@ -102,7 +132,7 @@ func (i deleteBasePlanIntent) offerBlockers(pkg string, offers []SubscriptionOff
 	if ids.Len()+size > maxDetails {
 		terms.Reset()
 	}
-	return fmt.Errorf("dependent offers block deletion. Review terms with rollout play subscription get (play_subscription) and remove eligible drafts separately with rollout play subscription offer delete. No cascade or force is supported.%s%s", ids.String(), terms.String())
+	return fmt.Errorf("dependent offers block deletion [available/total regions]. Review terms with rollout play subscription get (play_subscription) and remove eligible drafts separately with rollout play subscription offer delete. No cascade or force is supported.%s%s", ids.String(), terms.String())
 }
 
 func (i deleteBasePlanIntent) snapshot(ctx context.Context, c *Client, pkg string) ([]byte, string, error) {
@@ -132,19 +162,16 @@ func (i deleteBasePlanIntent) snapshot(ctx context.Context, c *Client, pkg strin
 	if plan == nil || plan["state"] != "DRAFT" {
 		return nil, "", fmt.Errorf("only existing DRAFT base plans can be deleted, got %v — check rollout play subscription get", plan["state"])
 	}
-	types := 0
-	for _, key := range []string{"autoRenewingBasePlanType", "prepaidBasePlanType", "installmentsBasePlanType"} {
-		if plan[key] != nil {
-			types++
-		}
-	}
 	detail, err := findBasePlan(sub, i.BasePlanID)
-	if err != nil || types != 1 || detail.BillingPeriod == "" {
-		return nil, "", fmt.Errorf("missing or ambiguous plan type or billing period — check Play Console")
+	if err != nil {
+		return nil, "", err
+	}
+	if err := validateDeletionPlan(plan, detail); err != nil {
+		return nil, "", err
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "Permanently delete DRAFT %s base plan %s\nThis deletion is irreversible. The subscription and sibling plans remain unchanged.\nTerms: %s", detail.Kind, i.path(pkg), deletionSettings(plan, "basePlanId", "state", "regionalConfigs", "otherRegionsConfig"))
-	if err := appendBasePlanPrices(&b, plan); err != nil {
+	if err := appendBasePlanPrices(&b, plan, false); err != nil {
 		return nil, "", err
 	}
 	offers, err := c.listBasePlanOffers(ctx, pkg, i.ProductID, i.BasePlanID)
@@ -152,7 +179,7 @@ func (i deleteBasePlanIntent) snapshot(ctx context.Context, c *Client, pkg strin
 		return nil, "", fmt.Errorf("verify dependent offers: %w", err)
 	}
 	if len(offers) > 0 {
-		return nil, "", i.offerBlockers(pkg, offers)
+		return nil, "", subscriptionOfferBlockers(pkg, i.ProductID, map[string]bool{i.BasePlanID: true}, offers)
 	}
 	b.WriteString("\nNo dependent offers. Pause external edits until deletion completes.")
 	// The DELETE targets only this plan. Keep unmodeled settings and exact
