@@ -73,8 +73,8 @@ Re-running the original command with `--confirm <token>` works too. Tokens last
 **Destructive operations return a second token that must be confirmed once
 more**: halting a rollout, completing a production rollout, deleting a store
 listing, deleting a whole image type, deactivating a subscription base plan,
-revoking a grant, and removing a user. That is deliberate — surface it to the
-user rather than confirming twice on your own initiative.
+deleting a draft subscription offer, revoking a grant, and removing a user.
+Get the user's approval for each confirmation.
 
 Never skip the preview, never guess a token, and never confirm a write the user
 has not approved. `rollout audit` lists every write that has been applied.
@@ -176,6 +176,7 @@ rollout play product set-prices --id premium --purchase-option buy --price IN:IN
 rollout play subscription base-plan set-prices --id premium --base-plan monthly --price IN:INR:199
 rollout play subscription base-plan set-state --id premium --base-plan monthly --state inactive
 rollout play subscription offer set-state --id premium --base-plan monthly --offer intro --state active
+rollout play subscription offer delete --id premium --base-plan monthly --offer trial
 ```
 
 Things to get right here, because the API is unforgiving and the words are
@@ -208,6 +209,12 @@ misleading:
   wrong. Deactivating a base plan takes **two** confirmations.
 - **A subscription offer is only live while its base plan is active**, so activating an
   offer under an inactive plan does nothing visible.
+- **`subscription offer delete` permanently removes one draft offer.**
+  Verify the app, subscription, base plan, offer ID, phases and regional
+  terms. Active and inactive offers are ineligible. Confirm twice with
+  distinct tokens. If the offer changed, preview again. Subscription
+  prices, state changes and offer deletions share a local lock. Avoid
+  concurrent edits from Play Console, other tools or another state directory.
 - **`product set` replaces a legacy managed product's entire price map.** A
   region missing from the JSON file loses its price. The preview lists every
   add, change, and `REMOVED` region — read those lines out; they are the reason
@@ -288,7 +295,7 @@ Every command below is `rollout play <command>`; the shared ones (`confirm`,
 `countries set`, `deobfuscation upload`, `listing set`, `listing delete`,
 `listing sync`, `images upload`, `images delete`, `details set`,
 `product set`, `product set-prices`, `subscription base-plan set-prices`, `subscription base-plan set-state`,
-`subscription offer set-state`, `review reply`, `internal-share`,
+`subscription offer set-state`, `subscription offer delete`, `review reply`, `internal-share`,
 `device-tiers create`, `data-safety set`, `user invite`, `user grant`,
 `user revoke`, `user remove`.
 

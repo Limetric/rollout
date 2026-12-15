@@ -184,6 +184,11 @@ rollout play subscription base-plan set-prices --id premium --base-plan monthly 
   --price IN:INR:199 --price DE:EUR:4.99
 rollout confirm <token>
 
+# Permanently delete one draft subscription offer
+rollout play subscription offer delete --id premium --base-plan monthly --offer trial
+rollout confirm <first-token>
+rollout confirm <second-token>
+
 # Retire a price point: stops new subscribers, keeps existing ones
 rollout play subscription base-plan set-state --id premium --base-plan monthly --state inactive
 rollout confirm <token>
@@ -328,6 +333,7 @@ Monetization:
 | `play_set_base_plan_prices` | Preview and change local prices in selected regions of one base plan |
 | `play_set_base_plan_state` | Activate or deactivate a base plan (two confirmations to deactivate) |
 | `play_set_offer_state` | Activate or deactivate a subscription offer |
+| `play_delete_subscription_offer` | Permanently delete one draft subscription offer (two confirmations) |
 
 App-level utilities (all preview first):
 
@@ -434,7 +440,7 @@ decides what can write to it.
 | --- | --- | --- |
 | `inappproducts` | Managed products (the original catalogue) | `play_update_product` |
 | `monetization.oneTimeProducts` | One-time products with purchase options | `play_set_product_prices` |
-| `monetization.subscriptions` | Subscriptions, their base plans, and offers | `play_set_base_plan_prices`, `play_set_base_plan_state`, `play_set_offer_state` |
+| `monetization.subscriptions` | Subscriptions, their base plans, and offers | `play_set_base_plan_prices`, `play_set_base_plan_state`, `play_set_offer_state`, `play_delete_subscription_offer` |
 
 `play_products` reads the first two and tags every row with its source.
 Subscriptions are deliberately absent from it: Google's guidance is that
@@ -540,9 +546,31 @@ subscribers keep their legacy renewal prices. No price cohorts are migrated.
 By default, the preview requests a price quote from Play to get the current
 regions version. It discards the quoted amounts. For an older catalog, pass
 `--regions-version YYYY/MM` or MCP `regions_version` matching the currencies
-across all plans. Confirmation uses the previewed version. Rollout serializes
-price confirmations per subscription within one state directory. Avoid
-simultaneous edits from other machines or Play Console.
+across all plans. Confirmation uses the previewed version.
+
+**Deleting a subscription offer.** Only a `DRAFT` offer can be deleted.
+Rollout rejects active and inactive offers. Deletion is irreversible and
+leaves the subscription, base plan, sibling offers and subscribers alone.
+Use the [CLI example](#everyday-commands) or call
+`play_delete_subscription_offer` with
+`{"product_id":"premium","base_plan_id":"monthly","offer_id":"trial"}`.
+Override the configured app with `--package` or `package_name`.
+
+Check the full path, state, pricing phases, timing and regional terms in the
+preview. For percentage and fixed-amount discounts, the preview also shows
+the parent billing period and the base prices used by those phases. A change
+to any of these inputs requires a new preview.
+
+Confirm with `rollout confirm <first-token>` or call the same MCP
+tool with `{"confirm":"<first-token>"}`. This returns a new token. Only
+`rollout confirm <second-token>` or `{"confirm":"<second-token>"}` submits
+the deletion, after Rollout rereads the offer. If it changed, start with a
+fresh preview. Play may take time to propagate the deletion.
+
+Subscription price changes, state changes and offer deletions share a lock
+per app and subscription across processes using the same state directory.
+Avoid concurrent edits in Play Console, external tools or another state
+directory. They can race the final read and write.
 
 Three more rules worth knowing before a write:
 

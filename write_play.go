@@ -35,9 +35,10 @@ const (
 	// transaction, so wrapping one in an edit would open and commit an empty
 	// edit for no reason.
 	dispatchDirect = "direct"
-	// Price changes need a fresh read before the direct PATCH.
-	dispatchPlanPrices    = "plan_prices"
-	dispatchProductPrices = "product_prices"
+	// These direct writes require a fresh read before submission.
+	dispatchDeleteSubscriptionOffer = "delete_subscription_offer"
+	dispatchPlanPrices              = "plan_prices"
+	dispatchProductPrices           = "product_prices"
 	// dispatchUpload uploads an artifact and, unless asked not to, adds it to a
 	// track — both inside one edit, because an artifact uploaded into an edit
 	// that is never committed does not exist.
@@ -222,6 +223,8 @@ func previewPlayWrite(req stagePlayWriteRequest) (WriteResult, error) {
 // exactly the wrong thing to say in the sentence they read before confirming.
 func playApplyNote(dispatch string) string {
 	switch dispatch {
+	case dispatchDeleteSubscriptionOffer:
+		return "Two confirmations required. The final confirmation submits the deletion directly to Play. Changes can take a few hours to propagate."
 	case dispatchPlanPrices, dispatchProductPrices:
 		return "Confirming submits the price change directly to Play. It can take a few hours to reach all new purchases."
 	case dispatchDirect:
@@ -246,6 +249,8 @@ func (c *Client) applyMutation(ctx context.Context, p *PendingMutation) (*applyO
 		return c.applyTrackWrite(ctx, p)
 	case dispatchProductPrices:
 		return c.applyProductPrices(ctx, p)
+	case dispatchDeleteSubscriptionOffer:
+		return c.applyDeleteSubscriptionOffer(ctx, p)
 	case dispatchPlanPrices:
 		return c.applyPlanPrices(ctx, p)
 	case dispatchDirect:
@@ -526,6 +531,22 @@ func (c *Client) applyDirectWrite(ctx context.Context, p *PendingMutation) (*app
 	}
 	if len(payload.Requests) == 0 {
 		return nil, fmt.Errorf("staged write %s has no operations", p.Tool)
+	}
+
+	// State changes share the subscription lock with price updates and
+	// deletions, including tokens staged before the lock was added.
+	if p.Tool == "set_base_plan_state" || p.Tool == "set_offer_state" {
+		var target struct {
+			ProductID string `json:"productId"`
+		}
+		if len(payload.Requests) != 1 || json.Unmarshal(payload.Requests[0].Body, &target) != nil || target.ProductID == "" {
+			return nil, fmt.Errorf("missing staged subscription identity — run a fresh preview")
+		}
+		lock, err := acquirePriceLock(ctx, "subscription", p.PackageName, target.ProductID)
+		if err != nil {
+			return nil, err
+		}
+		defer lock.Close()
 	}
 
 	var results []json.RawMessage
