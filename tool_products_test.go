@@ -46,6 +46,8 @@ func (a *monetizationAPI) handler(t *testing.T) *fakePlayAPI {
 			a.patches[path] = string(body)
 			a.queries[path] = r.URL.RawQuery
 			writeJSON(w, http.StatusOK, `{}`)
+		case r.Method == http.MethodPost && strings.HasSuffix(path, "/pricing:convertRegionPrices"):
+			writeJSON(w, http.StatusOK, `{"regionVersion":{"version":"2026/01"},"convertedRegionPrices":{"IN":{"price":{"currencyCode":"INR","units":"88"}}}}`)
 		case r.Method == http.MethodPost:
 			a.posts[path] = string(body)
 			a.queries[path] = r.URL.RawQuery

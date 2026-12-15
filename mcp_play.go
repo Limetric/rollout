@@ -94,6 +94,10 @@ func registerPlayTools(ctx context.Context, reg *toolRegistrar) error {
 		"Create or update a managed in-app product. The preview diffs prices region by region, including the ones a write would REMOVE: the API replaces the whole price map rather than merging it, so a region missing from the file loses its price. Previews first and returns a confirm token.",
 		runUpdateProduct)
 
+	addTool(reg, client, "set_base_plan_prices",
+		"Preview and confirm local prices for new purchases, including prepaid top-ups. Rechecks prices before applying. No legacy price migration. Propagation can take a few hours.",
+		runSetBasePlanPrices)
+
 	addTool(reg, client, "set_base_plan_state",
 		"Activate or deactivate a subscription's base plan. Deactivating stops new subscribers only — everybody already on the plan keeps their subscription and keeps being billed — and takes two confirmations, because every offer under the base plan goes with it.",
 		runSetBasePlanState)

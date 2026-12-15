@@ -168,6 +168,7 @@ rollout play subscriptions --format table       # base plans and offers inlined
 rollout play subscription get --id premium
 
 rollout play product set --sku coins_100 --from-file product.json
+rollout play subscription base-plan set-prices --id premium --base-plan monthly --price IN:INR:199
 rollout play subscription base-plan set-state --id premium --base-plan monthly --state inactive
 rollout play subscription offer set-state --id premium --base-plan monthly --offer intro --state active
 ```
@@ -175,6 +176,13 @@ rollout play subscription offer set-state --id premium --base-plan monthly --off
 Things to get right here, because the API is unforgiving and the words are
 misleading:
 
+- **`set-prices` changes only the named regions.** Repeat `--price REGION:CURRENCY:AMOUNT`
+  for each region, using its current currency. Show the old and new prices and
+  explain that legacy renewals keep their prices. Prepaid top-ups count as new
+  purchases. Prices may take a few hours to propagate. For older catalogs,
+  use `--regions-version YYYY/MM` to override Play’s current version.
+  If a requested price has
+  changed since preview, preview again and get fresh approval.
 - **Deactivating does not cancel anybody.** It stops *new* subscribers. Everyone
   already on the base plan keeps their subscription and keeps being billed. Say
   this to the user before they confirm — it is the assumption they will have
@@ -258,7 +266,7 @@ Every command below is `rollout play <command>`; the shared ones (`confirm`,
 `release halt`, `release resume`, `release complete`, `promote`, `testers set`,
 `countries set`, `deobfuscation upload`, `listing set`, `listing delete`,
 `listing sync`, `images upload`, `images delete`, `details set`,
-`product set`, `subscription base-plan set-state`,
+`product set`, `subscription base-plan set-prices`, `subscription base-plan set-state`,
 `subscription offer set-state`, `review reply`, `internal-share`,
 `device-tiers create`, `data-safety set`, `user invite`, `user grant`,
 `user revoke`, `user remove`.
