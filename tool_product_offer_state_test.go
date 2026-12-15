@@ -133,10 +133,14 @@ func TestSetProductOfferState(t *testing.T) {
 		name, draft, from, to, action, pkg string
 		terms                              []string
 	}{
-		{"draft discount", draftDiscount, "DRAFT", "ACTIVE", "activate", "", []string{"discount", "0.2"}},
+		{"draft discount", draftDiscount, "DRAFT", "ACTIVE", "activate", "", []string{"discount", "0.2", "redemption limit 3"}},
+		{"zero discount limit", strings.Replace(draftDiscount, `"redemptionLimit":"3"`, `"redemptionLimit":"0"`, 1), "DRAFT", "ACTIVE", "activate", "", []string{"redemptions: unlimited"}},
+		{"omitted discount limit", strings.Replace(draftDiscount, `"redemptionLimit":"3"`, "", 1), "DRAFT", "ACTIVE", "activate", "", []string{"redemptions: unlimited"}},
 		{"reactivate discount", scheduled, "INACTIVE", "ACTIVE", "activate", "com.other.app", []string{"discount", "2098-10-01", "2098-11-01"}},
 		{"deactivate discount", draftDiscount, "ACTIVE", "INACTIVE", "deactivate", "", []string{"discount", "0.2"}},
-		{"draft reward", draftReward, "DRAFT", "ACTIVE", "activate", "", []string{"reward", "free"}},
+		{"draft reward", draftReward, "DRAFT", "ACTIVE", "activate", "", []string{"reward", "free", "redemption limit 2"}},
+		{"zero reward limit", strings.Replace(draftReward, `"redemptionLimit":"2"`, `"redemptionLimit":"0"`, 1), "DRAFT", "ACTIVE", "activate", "", []string{"redemptions: unlimited"}},
+		{"omitted reward limit", strings.Replace(draftReward, `"redemptionLimit":"2"`, "", 1), "DRAFT", "ACTIVE", "activate", "", []string{"redemptions: unlimited"}},
 		{"reactivate reward", draftReward, "INACTIVE", "ACTIVE", "activate", "", []string{"reward", "free"}},
 		{"deactivate reward", draftReward, "ACTIVE", "INACTIVE", "deactivate", "", []string{"reward", "free"}},
 		{"draft pre-order", futurePreOrderDraft(), "DRAFT", "ACTIVE", "activate", "", []string{"2098-12-01", "2099-01-01", "2099-01-02", "noOverride"}},
@@ -164,6 +168,9 @@ func TestSetProductOfferState(t *testing.T) {
 			}
 			if tc.action == "activate" && !strings.Contains(preview.Preview, "availability depends") {
 				t.Errorf("missing activation caveat: %s", preview.Preview)
+			}
+			if strings.Contains(tc.draft, "preOrderOffer") && strings.Contains(preview.Preview, "redemption") {
+				t.Fatal("pre-order preview should not show a redemption limit")
 			}
 			for _, want := range append(tc.terms, pkg, "premium", "buy-now", "early", tc.from+" → "+tc.to, "Parent purchase option: ACTIVE", "US", "USD 5.000000001", "hours") {
 				if !strings.Contains(strings.ToLower(preview.Preview), strings.ToLower(want)) {
