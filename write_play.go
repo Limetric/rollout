@@ -37,6 +37,7 @@ const (
 	dispatchDirect = "direct"
 	// These direct writes require a fresh read before submission.
 	dispatchDeleteProductOffer      = "delete_product_offer"
+	dispatchPurchaseOptionState     = "purchase_option_state"
 	dispatchProductOfferState       = "product_offer_state"
 	dispatchCancelProductOffer      = "cancel_product_offer"
 	dispatchDeleteSubscriptionOffer = "delete_subscription_offer"
@@ -226,7 +227,7 @@ func previewPlayWrite(req stagePlayWriteRequest) (WriteResult, error) {
 // exactly the wrong thing to say in the sentence they read before confirming.
 func playApplyNote(dispatch string) string {
 	switch dispatch {
-	case dispatchProductOfferState:
+	case dispatchPurchaseOptionState, dispatchProductOfferState:
 		return "Confirmation submits the state change directly to Play. Changes can take a few hours to propagate."
 	case dispatchCancelProductOffer:
 		return "Two confirmations required. The final confirmation submits cancellation directly to Play. Changes can take a few hours to propagate."
@@ -256,6 +257,8 @@ func (c *Client) applyMutation(ctx context.Context, p *PendingMutation) (*applyO
 		return c.applyTrackWrite(ctx, p)
 	case dispatchDeleteProductOffer:
 		return c.applyDeleteProductOffer(ctx, p)
+	case dispatchPurchaseOptionState:
+		return c.applyPurchaseOptionState(ctx, p)
 	case dispatchProductOfferState:
 		return c.applyProductOfferState(ctx, p)
 	case dispatchCancelProductOffer:
