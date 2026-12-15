@@ -179,9 +179,10 @@ rollout play subscription offer set-state --id premium --base-plan monthly --off
 Things to get right here, because the API is unforgiving and the words are
 misleading:
 
-- `convert-region-prices` quotes a single source price without staging a
-  write. Local prices include tax. USD and EUR other-region defaults exclude
-  tax. Never apply the quote automatically.
+- `convert-region-prices` takes one tax-exclusive price and uses Play's
+  default product tax category. Check the category before comparing a quote
+  with a specific product. Local prices include tax. USD and EUR other-region
+  defaults exclude tax. Never apply the quote automatically.
 - Both `set-prices` commands change only the named regions. Repeat `--price REGION:CURRENCY:AMOUNT`
   for each region, using its current currency. Show the old and new prices.
   If a requested price changes, preview again and get fresh approval.

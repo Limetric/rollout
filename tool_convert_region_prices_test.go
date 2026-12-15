@@ -44,6 +44,10 @@ func TestConvertRegionPrices(t *testing.T) {
 			t.Fatal(err)
 		}
 		s := b.String()
+		if !strings.Contains(s, "source_tax_basis") || !strings.Contains(s, "product_tax_category") ||
+			!strings.Contains(s, "default") || !strings.Contains(s, "exclusive") {
+			t.Errorf("missing quote assumptions in %s: %s", format, s)
+		}
 		if format == "json" {
 			if !json.Valid([]byte(s)) || strings.Contains(s, "confirm_token") || !strings.Contains(s, `"units": "9007199254740993"`) || !strings.Contains(s, `"tax_amount": null`) {
 				t.Fatalf("JSON: %s", s)
@@ -55,7 +59,7 @@ func TestConvertRegionPrices(t *testing.T) {
 				t.Errorf("missing %q in %s", want, s)
 			}
 		}
-		if format == "csv" && !strings.Contains(s, ",US,USD 4.990000001,USD 0,inclusive") {
+		if format == "csv" && !strings.Contains(s, "USD 0.000000001,exclusive,default,2026/01,US,USD 4.990000001,USD 0,inclusive") {
 			t.Errorf("CSV: %s", s)
 		}
 	}
@@ -80,6 +84,9 @@ func TestConvertRegionPricesMissingData(t *testing.T) {
 		}
 	}
 	data, _ := out.mcpText()
+	if !strings.Contains(string(data), `"source_tax_basis":"exclusive"`) || !strings.Contains(string(data), `"product_tax_category":"default"`) {
+		t.Fatal(string(data))
+	}
 	if !strings.Contains(string(data), `"other_regions":{"usd":null,"eur":null}`) {
 		t.Fatal(string(data))
 	}

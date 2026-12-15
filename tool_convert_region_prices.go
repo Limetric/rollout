@@ -14,15 +14,17 @@ import (
 
 type ConvertRegionPricesArgs struct {
 	PackageName string `json:"package_name,omitempty" jsonschema:"the Android package name; omit to use the configured default app"`
-	Price       string `json:"price" jsonschema:"positive CURRENCY:AMOUNT with up to nine decimal places, e.g. USD:4.99"`
+	Price       string `json:"price" jsonschema:"positive tax-exclusive CURRENCY:AMOUNT with up to nine decimal places (e.g. USD:4.99). Uses Play's default product tax category"`
 }
 
 type ConvertRegionPricesResult struct {
-	PackageName    string        `json:"package_name"`
-	Source         regionalMoney `json:"source"`
-	RegionsVersion string        `json:"regions_version"`
-	Regions        []regionQuote `json:"regions"`
-	OtherRegions   struct {
+	PackageName        string        `json:"package_name"`
+	Source             regionalMoney `json:"source"`
+	SourceTaxBasis     string        `json:"source_tax_basis"`
+	ProductTaxCategory string        `json:"product_tax_category"`
+	RegionsVersion     string        `json:"regions_version"`
+	Regions            []regionQuote `json:"regions"`
+	OtherRegions       struct {
 		USD *regionalMoney `json:"usd"`
 		EUR *regionalMoney `json:"eur"`
 	} `json:"other_regions"`
@@ -46,7 +48,8 @@ func (r ConvertRegionPricesResult) tableRows() ([]json.RawMessage, []string) {
 	}
 	add := func(region, price, tax, basis string) {
 		rows = append(rows, jsonRow(map[string]string{
-			"source": r.Source.String(), "regions_version": r.RegionsVersion,
+			"source": r.Source.String(), "source_tax_basis": r.SourceTaxBasis,
+			"product_tax_category": r.ProductTaxCategory, "regions_version": r.RegionsVersion,
 			"region": region, "price": price, "tax_amount": tax, "tax_basis": basis,
 		}))
 	}
@@ -55,7 +58,7 @@ func (r ConvertRegionPricesResult) tableRows() ([]json.RawMessage, []string) {
 	}
 	add("Other (USD)", amount(r.OtherRegions.USD), "n/a", "exclusive")
 	add("Other (EUR)", amount(r.OtherRegions.EUR), "n/a", "exclusive")
-	return rows, []string{"source", "regions_version", "region", "price", "tax_amount", "tax_basis"}
+	return rows, []string{"source", "source_tax_basis", "product_tax_category", "regions_version", "region", "price", "tax_amount", "tax_basis"}
 }
 
 var quotePackagePattern = regexp.MustCompile(`^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*$`)
@@ -104,7 +107,10 @@ func runConvertRegionPrices(ctx context.Context, c *Client, args ConvertRegionPr
 	if !regionsVersionPattern.MatchString(quote.RegionVersion.Version) {
 		return empty, fmt.Errorf("no usable regions version — request a fresh quote")
 	}
-	out := ConvertRegionPricesResult{PackageName: pkg, Source: source, RegionsVersion: quote.RegionVersion.Version}
+	out := ConvertRegionPricesResult{
+		PackageName: pkg, Source: source, RegionsVersion: quote.RegionVersion.Version,
+		SourceTaxBasis: "exclusive", ProductTaxCategory: "default",
+	}
 	havePrice := false
 	for _, code := range slices.Sorted(maps.Keys(quote.Prices)) {
 		q := quote.Prices[code]
@@ -154,5 +160,5 @@ var (
 func init() {
 	addPackageFlag(convertRegionPricesCmd, &convertRegionPricesArgs.PackageName)
 	addFormatFlag(convertRegionPricesCmd, &convertRegionPricesFormat)
-	convertRegionPricesCmd.Flags().StringArrayVar(&quotePrices, "price", nil, "source price, e.g. USD:4.99")
+	convertRegionPricesCmd.Flags().StringArrayVar(&quotePrices, "price", nil, "tax-exclusive source price, e.g. USD:4.99 (uses Play's default product tax category)")
 }

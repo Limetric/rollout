@@ -439,7 +439,10 @@ cannot represent base plans and offers. `play_subscriptions` returns those.
 or call `play_convert_region_prices` with `{"price":"USD:4.99"}`. Use one
 uppercase currency code and a positive decimal with up to nine fractional
 digits. Override the configured app with `--package` or `package_name`.
-The quote leaves the catalogue unchanged and creates no confirmation token.
+Enter the amount **before tax**. [Play's conversion API](https://developers.google.com/android-publisher/api-ref/rest/v3/monetization/convertRegionPrices)
+uses the default product tax category for this request. A product with a
+different category may have different local prices and taxes. The quote
+leaves the catalogue unchanged and creates no confirmation token.
 
 JSON includes the `source` price, `regions_version` and prices sorted by region
 code. Each local price includes tax. The `tax_amount` field shows how much

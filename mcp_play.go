@@ -79,7 +79,7 @@ func registerPlayTools(ctx context.Context, reg *toolRegistrar) error {
 	// --- monetization ---
 
 	addTool(reg, client, "convert_region_prices",
-		"Quote a price in Play regions, including tax and other-region defaults. Does not update the catalogue.",
+		"Quote regional prices from a tax-exclusive amount using Play's default product tax category. Does not update the catalogue.",
 		runConvertRegionPrices)
 
 	addTool(reg, client, "products",
