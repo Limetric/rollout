@@ -73,7 +73,7 @@ Re-running the original command with `--confirm <token>` works too. Tokens last
 **Destructive operations return a second token that must be confirmed once
 more**: halting a rollout, completing a production rollout, deleting a store
 listing, deleting a whole image type, deactivating a subscription base plan
-or a one-time product purchase option, deleting a draft purchase option,
+or a one-time product purchase option, deleting a one-time product or a draft purchase option,
 deleting a draft offer on a subscription or one-time product, cancelling a
 pre-order offer, revoking a grant, and removing a user.
 Get the user's approval for each confirmation.
@@ -180,6 +180,7 @@ rollout play product set --sku coins_100 --from-file product.json
 rollout play product set-prices --id premium --purchase-option buy --price IN:INR:199
 rollout play product purchase-option set-state --id premium --purchase-option weekend --state inactive
 rollout play product purchase-option delete --id premium --purchase-option seasonal
+rollout play product delete --id premium
 rollout play subscription base-plan set-prices --id premium --base-plan monthly --price IN:INR:199
 rollout play subscription base-plan set-state --id premium --base-plan monthly --state inactive
 rollout play subscription offer set-state --id premium --base-plan monthly --offer intro --state active
@@ -229,6 +230,12 @@ misleading:
   the complete list of offers. Every offer must be a draft. Use `--cascade`
   only with explicit approval to delete all listed offers. Pause external
   edits because a cascade can also delete offers added after the final check.
+- **`product delete` permanently removes the whole one-time product and all
+  purchase options.** Its ID cannot be reused. Review all listings, settings,
+  options and prices. Any dependent offer or incomplete inventory blocks
+  deletion. There is no cascade or automatic pre-order cancellation. Check
+  for ongoing campaigns and experiments. Pause external edits and get
+  separate approval for each of the two confirmations.
 - **`product set-prices` targets one existing one-time product option.**
   Use `product get --id ID` to check the option ID, regional prices and
   availability. Always pass `--purchase-option`, even for a single option.
@@ -329,7 +336,7 @@ Every command below is `rollout play <command>`; the shared ones (`confirm`,
 `release halt`, `release resume`, `release complete`, `promote`, `testers set`,
 `countries set`, `deobfuscation upload`, `listing set`, `listing delete`,
 `listing sync`, `images upload`, `images delete`, `details set`,
-`product set`, `product set-prices`, `product purchase-option set-state`,
+`product set`, `product delete`, `product set-prices`, `product purchase-option set-state`,
 `product purchase-option delete`,
 `product offer set-state`, `product offer cancel`,
 `product offer delete`, `subscription base-plan set-prices`, `subscription base-plan set-state`,

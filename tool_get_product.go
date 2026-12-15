@@ -71,8 +71,12 @@ func runGetProduct(ctx context.Context, c *Client, args GetProductArgs) (GetProd
 	if !oneTimeProductID.MatchString(id) {
 		return out, fmt.Errorf("invalid product_id %q — use a one-time product ID from rollout play products", id)
 	}
-	var raw json.RawMessage
-	if err := c.do(ctx, http.MethodGet, "applications/"+pkg+"/oneTimeProducts/"+url.PathEscape(id), nil, nil, &raw); err != nil {
+	// This read also feeds destructive previews. A partial response can hide
+	// entire purchase options, even if the body contains valid JSON.
+	raw, err := c.fetch(ctx, c.cfg.BaseURL+"/"+publisherAPIPath+"/applications/"+pkg+"/oneTimeProducts/"+url.PathEscape(id), http.MethodGet, nil, nil, fetchOptions{
+		client: c.http, policy: retryIdempotent, accept: "application/json", requireOK: true,
+	})
+	if err != nil {
 		return out, toolError("get_product", fmt.Errorf("read one-time product %s: %w", id, err))
 	}
 	var p struct {

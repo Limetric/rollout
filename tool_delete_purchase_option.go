@@ -144,6 +144,11 @@ func appendCascadedOffer(b *strings.Builder, o ProductOffer, opt map[string]any)
 		return err
 	}
 	fmt.Fprintf(b, "\nDelete %s %s offer %s\n", o.State, o.Kind, o.OfferID)
+	appendGroupedOfferTerms(b, o, regions)
+	return nil
+}
+
+func appendGroupedOfferTerms(b *strings.Builder, o ProductOffer, regions []offerRegionTerms) {
 	o.appendSchedule(b)
 	// Base prices already appear once above. Group matching overrides so that
 	// a worldwide discount does not repeat the same terms for every region.
@@ -159,7 +164,6 @@ func appendCascadedOffer(b *strings.Builder, o ProductOffer, opt map[string]any)
 	for _, key := range order {
 		fmt.Fprintf(b, "\n%s: %s", strings.Join(groups[key], ","), key)
 	}
-	return nil
 }
 
 func runDeletePurchaseOption(ctx context.Context, c *Client, args DeletePurchaseOptionArgs) (WriteResult, error) {
