@@ -19,6 +19,8 @@ type ProductOffersArgs struct {
 }
 
 type productOfferPageArgs struct {
+	// Writes must not interpret an unexpected envelope as an empty collection.
+	inventory bool
 	ProductOffersArgs
 	IncludeDetails bool   `json:"include_details,omitempty" jsonschema:"return one detailed offer per page instead of up to 50 summaries; include_raw also enables details"`
 	PageToken      string `json:"page_token,omitempty" jsonschema:"next_page_token from the previous page with the same parent and options"`
@@ -233,6 +235,17 @@ func (c *Client) readOfferPages(ctx context.Context, args productOfferPageArgs, 
 		})
 		if err != nil {
 			return "", false, fmt.Errorf("list offers for %s/%s: %w", parent.ProductID, parent.PurchaseOptionID, err)
+		}
+		if args.inventory {
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(data, &fields); err != nil {
+				return "", false, fmt.Errorf("decode offer inventory: %w", err)
+			}
+			for key, value := range fields {
+				if (key != "oneTimeProductOffers" && key != "nextPageToken") || string(value) == "null" {
+					return "", false, fmt.Errorf("unexpected offer inventory field %q — verify all offers in Play Console", key)
+				}
+			}
 		}
 		var page *productOfferPage
 		if err := json.Unmarshal(data, &page); err != nil {

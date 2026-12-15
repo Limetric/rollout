@@ -208,8 +208,7 @@ func (i productOfferIntent) submit(ctx context.Context, c *Client, pkg, action s
 }
 
 // Keep the timing and regional terms identical on state and deletion previews.
-func (s productOfferSnapshot) appendTerms(summary *strings.Builder) {
-	o := s.Offer
+func (o ProductOffer) appendSchedule(summary *strings.Builder) {
 	fmt.Fprintf(summary, "Schedule: start %s, end %s", orNone(o.StartTime), orNone(o.EndTime))
 	if o.Kind == "pre_order" {
 		fmt.Fprintf(summary, ", release %s, price behavior %s", o.ReleaseTime, o.PriceChangeBehavior)
@@ -221,6 +220,10 @@ func (s productOfferSnapshot) appendTerms(summary *strings.Builder) {
 			fmt.Fprintf(summary, ", redemption limit %s", o.RedemptionLimit)
 		}
 	}
+}
+
+func (s productOfferSnapshot) appendTerms(summary *strings.Builder) {
+	s.Offer.appendSchedule(summary)
 	summary.WriteString("\nRegion: purchase option price and availability → offer terms")
 	for _, r := range s.Regions {
 		fmt.Fprintf(summary, "\n%s: %s %s → %s %s", r.Code, r.Price.String(), r.ParentAvailability, r.Override, r.Availability)
