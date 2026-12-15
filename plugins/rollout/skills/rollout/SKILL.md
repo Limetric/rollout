@@ -168,6 +168,7 @@ rollout play subscriptions --format table       # base plans and offers inlined
 rollout play subscription get --id premium
 
 rollout play product set --sku coins_100 --from-file product.json
+rollout play product set-prices --id premium --purchase-option buy --price IN:INR:199
 rollout play subscription base-plan set-prices --id premium --base-plan monthly --price IN:INR:199
 rollout play subscription base-plan set-state --id premium --base-plan monthly --state inactive
 rollout play subscription offer set-state --id premium --base-plan monthly --offer intro --state active
@@ -176,20 +177,25 @@ rollout play subscription offer set-state --id premium --base-plan monthly --off
 Things to get right here, because the API is unforgiving and the words are
 misleading:
 
-- **`set-prices` changes only the named regions.** Repeat `--price REGION:CURRENCY:AMOUNT`
-  for each region, using its current currency. Show the old and new prices and
-  explain that legacy renewals keep their prices. Prepaid top-ups count as new
-  purchases. Prices may take a few hours to propagate. For older catalogs,
-  use `--regions-version YYYY/MM` to override Play’s current version.
-  If a requested price has
-  changed since preview, preview again and get fresh approval.
+- Both price commands change only the named regions. Repeat `--price REGION:CURRENCY:AMOUNT`
+  for each region, using its current currency. Show the old and new prices.
+  If a requested price changes, preview again and get fresh approval.
+- **`product set-prices` targets one existing one-time product option.**
+  Find the exact option ID in `rollout play products --format json`. Always
+  pass `--purchase-option`, even for a single option. Verify the buy or rent
+  kind and the product's regions version in the preview. Avoid simultaneous
+  edits in Play Console or tools outside the shared Rollout state directory.
+- **`subscription base-plan set-prices` keeps legacy renewal prices.**
+  Prepaid top-ups count as new purchases. Prices may take a few hours to
+  propagate. For older subscription catalogs, use `--regions-version YYYY/MM`
+  to override Play’s current version.
 - **Deactivating does not cancel anybody.** It stops *new* subscribers. Everyone
   already on the base plan keeps their subscription and keeps being billed. Say
   this to the user before they confirm — it is the assumption they will have
   wrong. Deactivating a base plan takes **two** confirmations.
 - **An offer is only live while its base plan is active**, so activating an
   offer under an inactive plan does nothing visible.
-- **`product set` replaces the whole price map rather than merging it.** A
+- **`product set` replaces a legacy managed product's entire price map.** A
   region missing from the JSON file loses its price. The preview lists every
   add, change, and `REMOVED` region — read those lines out; they are the reason
   this write previews.
@@ -198,8 +204,8 @@ misleading:
 - Archiving a subscription is **not supported by Play's API** and has no command.
   Do not go looking for one.
 
-Unlike a release, these writes are not staged in an edit — a confirmed one is
-live immediately.
+Confirmation submits these writes directly to Play without an edit. Price
+changes can take time to reach customers.
 
 ## Reviews
 
@@ -266,7 +272,7 @@ Every command below is `rollout play <command>`; the shared ones (`confirm`,
 `release halt`, `release resume`, `release complete`, `promote`, `testers set`,
 `countries set`, `deobfuscation upload`, `listing set`, `listing delete`,
 `listing sync`, `images upload`, `images delete`, `details set`,
-`product set`, `subscription base-plan set-prices`, `subscription base-plan set-state`,
+`product set`, `product set-prices`, `subscription base-plan set-prices`, `subscription base-plan set-state`,
 `subscription offer set-state`, `review reply`, `internal-share`,
 `device-tiers create`, `data-safety set`, `user invite`, `user grant`,
 `user revoke`, `user remove`.
