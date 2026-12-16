@@ -195,6 +195,8 @@ rollout play subscription base-plan set-regions --id premium --base-plan monthly
 rollout play subscription base-plan migrate-prices --id premium --base-plan monthly --from-file migrations.json
 rollout play subscription base-plan set-state --id premium --base-plan monthly --state inactive
 rollout play subscription base-plan delete --id premium --base-plan monthly
+rollout play subscription offer create --id premium --base-plan monthly --offer trial --from-file trial.json
+rollout play subscription offer update --id premium --base-plan monthly --offer trial --from-file tags.json
 rollout play subscription offer set-state --id premium --base-plan monthly --offer intro --state active
 rollout play subscription offer delete --id premium --base-plan monthly --offer trial
 rollout play subscription create --id pro --from-file subscription.json
@@ -354,6 +356,15 @@ misleading:
   dependent offer or incomplete offer inventory blocks deletion. There is
   no cascade. Get separate approval before deleting any eligible draft
   offer. Confirm the plan deletion twice with distinct tokens.
+- **`subscription offer create` adds a draft to an auto-renewing plan.**
+  `subscription offer update` keeps the existing state. Supply the three
+  IDs separately from the JSON. Review the schedule, targeting, tags,
+  markets, base prices, phases and regions version. Each phase must cover
+  every offer market. Regional updates merge by code. Adding a market or
+  removing one with `removeRegions` requires all phases in full. Supplied
+  phases, targeting and tags replace each field in full. Clear tags with
+  `offerTags: []` and use `clearTargeting`, `clearStartTime` or `clearEndTime`
+  set to true for explicit removals. Pause external edits and confirm once.
 - **A subscription offer is only live while its base plan is active**, so activating an
   offer under an inactive plan does nothing visible.
 - **`subscription offer delete` permanently removes one draft offer.**
@@ -452,7 +463,8 @@ Every command below is `rollout play <command>`; the shared ones (`confirm`,
 `subscription base-plan set-regions`,
 `subscription base-plan migrate-prices`,
 `subscription base-plan set-state`,
-`subscription base-plan delete`, `subscription offer set-state`, `subscription offer delete`,
+`subscription base-plan delete`, `subscription offer create`, `subscription offer update`,
+`subscription offer set-state`, `subscription offer delete`,
 `subscription create`, `subscription update`, `subscription delete`,
 `review reply`, `internal-share`,
 `device-tiers create`, `data-safety set`, `user invite`, `user grant`,

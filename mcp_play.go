@@ -174,6 +174,8 @@ func registerPlayTools(ctx context.Context, reg *toolRegistrar) error {
 		"Permanently delete one draft subscription base plan after two confirmations. Dependent offers block deletion and must be reviewed separately.",
 		runDeleteBasePlan)
 
+	addTool(reg, client, "create_subscription_offer", "Preview a draft offer for an auto-renewing base plan with regional prices and ordered phases. Confirm to submit without activation.", runCreateSubscriptionOffer)
+	addTool(reg, client, "update_subscription_offer", "Preview a subscription offer edit. Supplied phases, tags and targeting replace those fields in full. Regional availability merges by region. Confirm to submit without changing state.", runUpdateSubscriptionOffer)
 	addTool(reg, client, "delete_subscription_offer",
 		"Permanently delete one draft subscription offer. Preview the full offer, then confirm twice. Leaves the base plan and sibling offers unchanged.",
 		runDeleteSubscriptionOffer)

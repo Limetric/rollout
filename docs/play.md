@@ -273,6 +273,14 @@ rollout play subscription base-plan migrate-prices --id premium --base-plan mont
 rollout confirm <first-token>
 rollout confirm <second-token>
 
+# Create a draft trial on a monthly auto-renewing plan
+rollout play subscription offer create --id premium --base-plan monthly --offer trial --from-file trial.json
+rollout confirm <token>
+
+# Replace the trial's tags without changing its prices
+rollout play subscription offer update --id premium --base-plan monthly --offer trial --from-file tags.json
+rollout confirm <token>
+
 # Permanently delete one draft subscription offer
 rollout play subscription offer delete --id premium --base-plan monthly --offer trial
 rollout confirm <first-token>
@@ -450,6 +458,8 @@ Monetization:
 | `play_migrate_base_plan_prices` | Move legacy subscriber cohorts to current base plan prices in selected regions (two confirmations) |
 | `play_set_base_plan_state` | Activate or deactivate a base plan (two confirmations to deactivate) |
 | `play_delete_base_plan` | Permanently delete one draft base plan with no offers (two confirmations) |
+| `play_create_subscription_offer` | [Create a draft offer](#creating-and-editing-subscription-offers) on an auto-renewing plan |
+| `play_update_subscription_offer` | [Edit one offer](#creating-and-editing-subscription-offers) without changing its state |
 | `play_set_offer_state` | Activate or deactivate a subscription offer |
 | `play_delete_subscription_offer` | Permanently delete one draft subscription offer (two confirmations) |
 
@@ -558,7 +568,7 @@ decides what can write to it.
 | --- | --- | --- |
 | `inappproducts` | Managed products (the original catalogue) | `play_update_product` |
 | `monetization.oneTimeProducts` | One-time products with purchase options and offers | `play_create_product`, `play_update_one_time_product`, `play_delete_product`, `play_set_product_prices`, `play_create_purchase_option`, `play_update_purchase_option`, `play_set_purchase_option_regions`, `play_set_purchase_option_state`, `play_delete_purchase_option`, `play_set_product_offer_state`, `play_cancel_product_offer`, `play_delete_product_offer` |
-| `monetization.subscriptions` | Subscriptions, their base plans, and offers | `play_create_subscription`, `play_update_subscription`, `play_delete_subscription`, `play_set_base_plan_prices`, `play_create_base_plan`, `play_update_base_plan`, `play_set_base_plan_regions`, `play_migrate_base_plan_prices`, `play_set_base_plan_state`, `play_delete_base_plan`, `play_set_offer_state`, `play_delete_subscription_offer` |
+| `monetization.subscriptions` | Subscriptions, their base plans, and offers | `play_create_subscription`, `play_update_subscription`, `play_delete_subscription`, `play_set_base_plan_prices`, `play_create_base_plan`, `play_update_base_plan`, `play_set_base_plan_regions`, `play_migrate_base_plan_prices`, `play_set_base_plan_state`, `play_delete_base_plan`, `play_create_subscription_offer`, `play_update_subscription_offer`, `play_set_offer_state`, `play_delete_subscription_offer` |
 
 `play_products` reads the first two and tags every row with its source.
 Subscriptions are deliberately absent from it: Google's guidance is that
@@ -1208,6 +1218,84 @@ or version changed, preview again. Pause external edits during the final
 read and write. Rollout submits directly to Play without automatic retries.
 Changes can take time to appear. If the result is uncertain, check the
 product in Play before trying again.
+
+### Creating and editing subscription offers
+
+Use `play_create_subscription_offer` with an unused offer ID on an existing
+auto-renewing plan. This example offers seven free days in the US to people
+who have never had the premium subscription. The new offer starts in
+`DRAFT`. Activate it separately with `subscription offer set-state`.
+
+```json
+{
+  "product_id": "premium",
+  "base_plan_id": "monthly",
+  "offer_id": "trial",
+  "changes": {
+    "targeting": {"acquisitionRule": {"scope": {"thisSubscription": {}}}},
+    "regionalConfigs": [{"regionCode": "US", "newSubscriberAvailability": true}],
+    "phases": [{
+      "duration": "P7D",
+      "recurrenceCount": 1,
+      "regionalConfigs": [{"regionCode": "US", "free": {}}]
+    }]
+  }
+}
+```
+
+To replace the tags on the existing trial, call
+`play_update_subscription_offer` with the following arguments.
+
+```json
+{
+  "product_id": "premium",
+  "base_plan_id": "monthly",
+  "offer_id": "trial",
+  "changes": {"offerTags": [{"tag": "welcome"}]}
+}
+```
+
+For the [CLI examples](#everyday-commands), save only the inner `changes`
+objects as `trial.json` and `tags.json`. Supply the three IDs separately.
+Override the configured app with `--package` or MCP `package_name`.
+
+- Supply one or two ordered phases. Each phase must cover exactly the
+  offer's regions. Choose one price mode per region and phase. Use
+  `free: {}`, a fixed `price`, an `absoluteDiscount` in the local currency,
+  or a `relativeDiscount` strictly between 0 and 1. For example, `0.25`
+  takes 25% off the base price prorated for the phase duration.
+- Repeating phases must match the base plan's billing period. When the
+  periods match, Rollout checks that a fixed price does not exceed the
+  base price and an absolute discount leaves a positive price. Play
+  enforces regional minimum prices after proration and determines final
+  eligibility under its targeting rules.
+- For future markets, use `otherRegionsConfig` with
+  `otherRegionsNewSubscriberAvailability` on the offer. Each phase's
+  `otherRegionsConfig` takes `free`, `relativeDiscount`, `otherRegionsPrices`
+  or `absoluteDiscounts`. The last two require both `usdPrice` and `eurPrice`.
+- On update, omitted fields keep their values. Rollout merges
+  `regionalConfigs` by `regionCode`. Set `newSubscriberAvailability` to
+  `false` to stop new signups in a market. To remove a market, list its
+  code in `removeRegions`. When adding or removing markets, supply the
+  complete replacement `phases` array, including all retained markets.
+- Supplying `phases`, `offerTags` or `targeting` replaces that entire field.
+  Use `offerTags: []` to clear tags or `clearTargeting: true` to return
+  eligibility decisions to the app. See [Play's targeting rules](https://developers.google.com/android-publisher/api-ref/rest/v3/monetization.subscriptions.basePlans.offers#SubscriptionOfferTargeting).
+- Set `startTime` and `endTime` using RFC 3339 timestamps. The end must
+  follow the start. Use `clearStartTime: true` or `clearEndTime: true` to
+  remove a boundary. An update preserves the offer's state. An active
+  offer still depends on the base plan, schedule and eligibility rules.
+
+Review the app, IDs, state, schedule, targeting, regional terms, base
+prices and regions version. For older catalogues, override the version
+with `--regions-version YYYY/MM` or `regions_version`. The token stores the
+validated changes. Preview again after revising the file. Confirm once
+with `rollout confirm <token>` or the same MCP tool with
+`{"confirm":"<token>"}`. Rollout rechecks the offer and parent terms under
+the shared subscription lock. If relevant terms changed, preview again.
+Pause external edits during the final read and write. Rollout submits
+directly to Play without automatic retries. Changes can take a few hours
+to propagate. If the result is uncertain, check Play before trying again.
 
 ### Creating a subscription
 
