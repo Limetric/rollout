@@ -329,8 +329,15 @@ func checkProductOfferEdit(old, next ProductOffer, opt map[string]any, now time.
 		if err := checkPreOrderEdit(old, next, now); err != nil {
 			return result, err
 		}
-	} else if _, err := checkOfferSchedule(next, "activate", now); err != nil {
-		return result, err
+	} else {
+		// Editing an expired discount must not require reopening its sale window.
+		action := "edit"
+		if old.OfferID == "" {
+			action = "activate"
+		}
+		if _, err := checkOfferSchedule(next, action, now); err != nil {
+			return result, err
+		}
 	}
 	regions, err := productOfferPrices(next, opt, "edit")
 	if err != nil {

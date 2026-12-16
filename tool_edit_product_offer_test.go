@@ -160,6 +160,7 @@ func TestEditProductOffer(t *testing.T) {
 	const full = `{"regionalPricingAndAvailabilityConfigs":[{"regionCode":"US","availability":"AVAILABLE","absoluteDiscount":{"currencyCode":"USD","units":"1","nanos":1}}` + de + `]}`
 	const schedule = `{"discountedOffer":{"startTime":"2098-11-01T00:00:00Z","endTime":"2098-12-01T00:00:00Z","redemptionLimit":"0"}}`
 	const regional = "regionalPricingAndAvailabilityConfigs"
+	expired := strings.NewReplacer("DRAFT", "ACTIVE", `"redemptionLimit"`, `"endTime":"2000-01-01T00:00:00Z","redemptionLimit"`).Replace(draftDiscount)
 	multi := strings.Replace(draftDiscount, `}]}`, `}`+de+`]}`, 1)
 	product := strings.Replace(editOfferProduct(), `}}]}`, `}},{"regionCode":"DE","availability":"AVAILABLE","price":{"currencyCode":"EUR","units":"7"}}]}`, 1)
 	offersOnly := strings.Replace(editOfferProduct(), "AVAILABLE", "AVAILABLE_FOR_OFFERS_ONLY", 1)
@@ -173,6 +174,8 @@ func TestEditProductOffer(t *testing.T) {
 		{"discount", productOfferEditFake{}, newProductOfferJSON, "discountedOffer," + regional, newProductOfferJSON, []string{"DRAFT", "0.2", "USD"}},
 		{"create on offers-only market", productOfferEditFake{product: offersOnly}, productRewardJSON, "gameRewardOffer," + regional, productRewardJSON, []string{"AVAILABLE_FOR_OFFERS_ONLY", "free"}},
 		{"update on offers-only market", productOfferEditFake{product: offersOnly, offer: draftDiscount}, productOfferTagsJSON, "offerTags", productOfferTagsJSON, []string{"AVAILABLE_FOR_OFFERS_ONLY", "sale"}},
+		{"expired discount tags", productOfferEditFake{offer: expired}, productOfferTagsJSON, "offerTags", productOfferTagsJSON, []string{"2000-01-01", "ACTIVE", "sale"}},
+		{"expired discount region", productOfferEditFake{offer: expired}, absolute, regional, strings.Replace(full, de, "", 1), []string{"2000-01-01", "ACTIVE", "absoluteDiscount"}},
 		{"rent discount", productOfferEditFake{product: rentOfferProduct()}, newProductOfferJSON, "discountedOffer," + regional, newProductOfferJSON, []string{"DRAFT", "rentOption"}},
 		{"preserve unrelated tags", productOfferEditFake{offer: draftDiscount, latestOffer: strings.Replace(draftDiscount, "{", `{"offerTags":[{"tag":"other"}],`, 1)}, absolute, regional, strings.Replace(full, de, "", 1), []string{"USD", "0.2"}},
 		{"preorder", productOfferEditFake{product: pre}, productPreOrderJSON, "preOrderOffer," + regional, productPreOrderJSON, []string{"2098-12-01", "2099-01-01", "2099-01-02", "TWO_POINT_LOWEST"}},
@@ -262,6 +265,7 @@ func TestEditProductOfferRejectsUnsafePreview(t *testing.T) {
 		{"release too late", true, productOfferEditFake{product: pre}, strings.Replace(productPreOrderJSON, "2099-01-02", "2100-01-02", 1)},
 		{"short preorder", true, productOfferEditFake{product: pre}, strings.Replace(productPreOrderJSON, "2098-12-01T00", "2098-12-31T12", 1)},
 		{"rent preorder", true, productOfferEditFake{product: strings.Replace(pre, "buyOption", "rentOption", 1)}, productPreOrderJSON},
+		{"expired discount create", true, productOfferEditFake{}, strings.Replace(newProductOfferJSON, `"redemptionLimit"`, `"endTime":"2000-01-01T00:00:00Z","redemptionLimit"`, 1)},
 		{"expired", true, productOfferEditFake{product: pre}, strings.NewReplacer("2098", "2018", "2099", "2019").Replace(productPreOrderJSON)},
 		{"cancelled", false, productOfferEditFake{product: pre, offer: strings.Replace(futurePreOrderDraft(), "DRAFT", "CANCELLED", 1)}, productOfferTagsJSON},
 		{"disable active preorder", false, productOfferEditFake{product: pre, offer: strings.Replace(futurePreOrderDraft(), "DRAFT", "ACTIVE", 1)}, `{"regionalPricingAndAvailabilityConfigs":[{"regionCode":"US","availability":"NO_LONGER_AVAILABLE"}]}`},
