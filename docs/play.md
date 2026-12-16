@@ -1360,8 +1360,9 @@ keeps the prices you supply.
 Review the app, IDs, state, regions version and terms. Confirm once with
 `rollout confirm <token>` or call the same MCP tool with
 `{"confirm":"<token>"}`. The token stores the validated changes. Preview
-again to use a revised file. Rollout rereads the subscription under its
-shared lock and rechecks the plan's presence, targeted terms and version.
+again to use a revised file. Rollout locks the subscription and any new
+transition target subscription before rereading either. It holds the locks
+through submission and verifies the plan's presence, targeted terms and version.
 Conflicts require a fresh preview. Rollout merges into the latest base
 plans, preserving sibling order, states, offers and unrelated settings.
 Pause external edits during the final read and write. Rollout submits the

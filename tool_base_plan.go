@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -339,11 +340,19 @@ func (c *Client) applyBasePlan(ctx context.Context, p *PendingMutation) (*applyO
 		return nil, fmt.Errorf("decode base plan: %w", err)
 	}
 	pkg := p.PackageName
-	lock, err := acquirePriceLock(ctx, "subscription", p.PackageName, i.ProductID)
-	if err != nil {
-		return nil, err
+	// Opposite transitions must take the same locks in the same order.
+	products := []string{i.ProductID}
+	if target := i.Changes.Transition; target != nil && target.ProductID != i.ProductID {
+		products = append(products, target.ProductID)
+		slices.Sort(products)
 	}
-	defer lock.Close()
+	for _, id := range products {
+		lock, err := acquirePriceLock(ctx, "subscription", pkg, id)
+		if err != nil {
+			return nil, err
+		}
+		defer lock.Close()
+	}
 	create := p.Tool == "create_base_plan"
 	body, _, err := i.merge(ctx, c, p.PackageName, create, true)
 	if err != nil {

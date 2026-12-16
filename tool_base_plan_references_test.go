@@ -1,12 +1,15 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestBasePlanReferences(t *testing.T) {
@@ -45,6 +48,19 @@ func TestBasePlanReferences(t *testing.T) {
 						writeJSON(w, 200, tc.latest)
 					}
 				case r.Method == "PATCH" && r.URL.Path == pricedSubscriptionPath:
+					if tc.input == transition {
+						for _, id := range []string{"premium", "standard"} {
+							lock, err := playResourceLock("subscription", "com.example.app", id)
+							if err != nil {
+								t.Error(err)
+								continue
+							}
+							defer lock.Close()
+							if ok, err := lock.TryLock(); err != nil || ok {
+								t.Errorf("%s unlocked during PATCH: acquired=%t err=%v", id, ok, err)
+							}
+						}
+					}
 					writes.Add(1)
 					b, _ := io.ReadAll(r.Body)
 					writeJSON(w, 200, string(b))
@@ -66,7 +82,27 @@ func TestBasePlanReferences(t *testing.T) {
 			if err != nil || preview.ConfirmToken == "" || writes.Load() != 0 {
 				t.Fatal(preview, err)
 			}
-			res, err := runConfirm(t.Context(), c, preview.ConfirmToken)
+			if tc.name == "transition" {
+				lock, err := acquirePriceLock(t.Context(), "subscription", "com.example.app", "standard")
+				if err != nil {
+					t.Fatal(err)
+				}
+				before := len(api.calls())
+				ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+				_, err = runConfirm(ctx, c, preview.ConfirmToken)
+				cancel()
+				lock.Close()
+				if !errors.Is(err, context.DeadlineExceeded) || len(api.calls()) != before {
+					t.Fatalf("expected target lock wait before reread: %v, %v", err, api.calls())
+				}
+				preview, err = runUpdateBasePlan(t.Context(), c, args)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			res, err := runConfirm(ctx, c, preview.ConfirmToken)
 			success := tc.first == tc.latest
 			if success != (err == nil) || success != res.Applied || success != (writes.Load() == 1) {
 				t.Fatalf("%v %v %v", res, err, api.calls())
