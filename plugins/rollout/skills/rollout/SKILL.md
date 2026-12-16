@@ -191,6 +191,7 @@ rollout play subscription base-plan set-state --id premium --base-plan monthly -
 rollout play subscription base-plan delete --id premium --base-plan monthly
 rollout play subscription offer set-state --id premium --base-plan monthly --offer intro --state active
 rollout play subscription offer delete --id premium --base-plan monthly --offer trial
+rollout play subscription update --id pro --from-file changes.json
 rollout play subscription delete --id premium
 ```
 
@@ -287,6 +288,13 @@ misleading:
   already on the base plan keeps their subscription and keeps being billed. Say
   this to the user before they confirm — it is the assumption they will have
   wrong. Deactivating a base plan takes **two** confirmations.
+- **`subscription update` edits an existing subscription.** Pass only
+  changed fields in the file. Merge `listings` by `languageCode` and include
+  a title for new locales. Use `removeListings` for non-default locales.
+  Review every removal and the full replacement lists for benefits and
+  `restrictedPaymentCountries.regionCodes`. Empty arrays clear those lists.
+  Verify regional `taxAndComplianceSettings` and the regions version before
+  confirming once. Use `--regions-version YYYY/MM` for an older catalogue.
 - **`subscription delete` permanently removes the subscription and all
   its base plans.** Check the app, listings, settings, plans and regional
   terms. Any offer or incomplete inventory blocks deletion. There is no
@@ -393,7 +401,7 @@ Every command below is `rollout play <command>`; the shared ones (`confirm`,
 `subscription base-plan migrate-prices`,
 `subscription base-plan set-state`,
 `subscription base-plan delete`, `subscription offer set-state`, `subscription offer delete`,
-`subscription delete`,
+`subscription update`, `subscription delete`,
 `review reply`, `internal-share`,
 `device-tiers create`, `data-safety set`, `user invite`, `user grant`,
 `user revoke`, `user remove`.

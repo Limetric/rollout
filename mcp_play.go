@@ -146,6 +146,7 @@ func registerPlayTools(ctx context.Context, reg *toolRegistrar) error {
 		"Move existing legacy subscribers to current auto-renewing plan prices. Requires explicit regional cutoffs and price increase modes. Play notifies affected subscribers. Confirm twice.",
 		runMigrateBasePlanPrices)
 
+	addTool(reg, client, "update_subscription", "Preview changes to subscription listings, tax and compliance settings or payment restrictions. Confirm with the staged token to submit directly to Play.", runUpdateSubscription)
 	addTool(reg, client, "set_base_plan_regions",
 		"Change availability and prices for selected base plan regions or future markets. Supply exact local prices. Preview first, then confirm. Does not migrate existing subscribers.",
 		runSetBasePlanRegions)
