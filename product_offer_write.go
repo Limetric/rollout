@@ -235,6 +235,10 @@ func selectedPurchaseOption(product json.RawMessage, pkg, productID, optionID st
 	// Preserve unmodeled terms and exact numbers, ignoring JSON key ordering.
 	raw, _ := decodeRow(product)
 	fields, _ := raw.(map[string]any)
+	return selectProductOption(fields, pkg, productID, optionID)
+}
+
+func selectProductOption(fields map[string]any, pkg, productID, optionID string) (map[string]any, any, error) {
 	options, _ := fields["purchaseOptions"].([]any)
 	var parent map[string]any
 	for _, item := range options {

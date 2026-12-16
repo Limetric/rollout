@@ -13,6 +13,7 @@ Everything `rollout` does with Google Play, and what you need to set up first.
 - [CSV report exports](#csv-report-exports)
 - [Release semantics](#release-semantics)
 - [Monetization semantics](#monetization-semantics)
+  - [Purchase option regions](#purchase-option-regions)
   - [Base plan regions](#base-plan-regions)
   - [Migrating legacy renewal prices](#migrating-legacy-renewal-prices)
 - [Guard rails](#guard-rails)
@@ -205,6 +206,11 @@ rollout play product set-prices --id premium --purchase-option buy \
   --price IN:INR:199 --price US:USD:4.99
 rollout confirm <token>
 
+# Change availability, pricing and future markets for one purchase option
+rollout play product purchase-option set-regions --id premium --purchase-option permanent \
+  --from-file regions.json
+rollout confirm <token>
+
 # Permanently delete a one-time product and all its purchase options
 rollout play product delete --id premium
 rollout confirm <first-token>
@@ -387,6 +393,7 @@ Monetization:
 | `play_delete_subscription` | Delete a subscription that has never had a published base plan (two confirmations, no offers allowed) |
 | `play_update_product` | Create or update a managed product (previews per-region price deltas) |
 | `play_set_product_prices` | Preview and change regional prices for one buy or rent option on a one-time product |
+| `play_set_purchase_option_regions` | Set availability, local prices and future-market defaults for one buy or rent option |
 | `play_set_purchase_option_state` | Activate or deactivate one buy or rent option (two confirmations to deactivate) |
 | `play_delete_purchase_option` | Delete one draft purchase option (two confirmations, explicit cascade required for draft offers) |
 | `play_set_base_plan_prices` | Preview and change local prices in selected regions of one base plan |
@@ -501,7 +508,7 @@ decides what can write to it.
 | Resource | Holds | Written by |
 | --- | --- | --- |
 | `inappproducts` | Managed products (the original catalogue) | `play_update_product` |
-| `monetization.oneTimeProducts` | One-time products with purchase options and offers | `play_delete_product`, `play_set_product_prices`, `play_set_purchase_option_state`, `play_delete_purchase_option`, `play_set_product_offer_state`, `play_cancel_product_offer`, `play_delete_product_offer` |
+| `monetization.oneTimeProducts` | One-time products with purchase options and offers | `play_delete_product`, `play_set_product_prices`, `play_set_purchase_option_regions`, `play_set_purchase_option_state`, `play_delete_purchase_option`, `play_set_product_offer_state`, `play_cancel_product_offer`, `play_delete_product_offer` |
 | `monetization.subscriptions` | Subscriptions, their base plans, and offers | `play_delete_subscription`, `play_set_base_plan_prices`, `play_set_base_plan_regions`, `play_migrate_base_plan_prices`, `play_set_base_plan_state`, `play_delete_base_plan`, `play_set_offer_state`, `play_delete_subscription_offer` |
 
 `play_products` reads the first two and tags every row with its source.
@@ -563,7 +570,9 @@ preview if the option disappears, its kind or the regions version changes,
 or any requested price or currency changes, even one that matched at preview.
 
 Only the selected prices change. Other options, availability and defaults
-for future regions stay intact. Product deletion and changes to purchase
+for future regions stay intact. To add markets or change availability,
+use [purchase option regions](#purchase-option-regions).
+Product deletion and changes to purchase
 options, prices and offers share a lock per app and product across processes
 using one state directory, even for different options. Avoid
 concurrent edits from Play Console, external tools or a different state
@@ -861,6 +870,77 @@ only to report that the API will not do it — worse than its absence, because a
 agent has to call it to find that out — so there isn't one.
 `rollout play subscriptions --show-archived` still surfaces subscriptions
 archived before Play withdrew the feature.
+
+### Purchase option regions
+
+Use `product purchase-option set-regions` to change regional terms for one
+buy or rent option. Its global state and buy or rent settings stay unchanged.
+For the [CLI example](#everyday-commands), put only the changes in
+`regions.json`. This example closes India where the option was `AVAILABLE`,
+keeps its existing price, opens Germany at EUR 4.49 and sets future defaults.
+
+```json
+{
+  "regionalPricingAndAvailabilityConfigs": [
+    {"regionCode": "IN", "availability": "NO_LONGER_AVAILABLE"},
+    {
+      "regionCode": "DE",
+      "availability": "AVAILABLE",
+      "price": {"currencyCode": "EUR", "units": "4", "nanos": 490000000}
+    }
+  ],
+  "newRegionsConfig": {
+    "availability": "AVAILABLE",
+    "usdPrice": {"currencyCode": "USD", "units": "4", "nanos": 990000000},
+    "eurPrice": {"currencyCode": "EUR", "units": "4", "nanos": 490000000}
+  }
+}
+```
+
+Over MCP, pass the changes as `changes` to `play_set_purchase_option_regions`.
+This example closes only India. Override the configured app with `--package`
+or `package_name`.
+
+```json
+{
+  "product_id": "premium",
+  "purchase_option_id": "permanent",
+  "changes": {
+    "regionalPricingAndAvailabilityConfigs": [
+      {"regionCode": "IN", "availability": "NO_LONGER_AVAILABLE"}
+    ]
+  }
+}
+```
+
+| [Play availability](https://developers.google.com/android-publisher/api-ref/rest/v3/monetization.onetimeproducts) | Effect in that region |
+| --- | --- |
+| `AVAILABLE` | Allow purchases when the option is active. |
+| `NO_LONGER_AVAILABLE` | Stop sales of a previously `AVAILABLE` option. |
+| `AVAILABLE_IF_RELEASED` | Make the option available when its pre-order releases. |
+| `AVAILABLE_FOR_OFFERS_ONLY` | Allow linked offers while keeping the option itself unavailable. |
+
+List each region once. New entries require availability and a full local
+price. Omitted fields, regions and sibling options keep their values. Each supplied price
+replaces the full amount. Rollout verifies currencies, using a Play quote
+for new markets, and never converts prices automatically. A single invalid
+entry rejects the request.
+
+For a defaults-only edit, supply just `newRegionsConfig`. Include USD and
+EUR prices when creating it. Use `AVAILABLE` to apply the defaults in future
+markets or `NO_LONGER_AVAILABLE` to disable previously enabled defaults.
+These are the only two availability values for future markets.
+
+Review current and proposed terms and the product's regions version.
+Rollout gets the version from Play automatically and accepts no override.
+The token pins the validated changes. Editing the file requires a new
+preview. Confirm once with `rollout confirm <token>` or call the same MCP
+tool with `{"confirm":"<token>"}`. Rollout rereads the product under the
+shared product lock and preserves unrelated changes. If the requested terms
+or version changed, preview again. Pause external edits during the final
+read and write. Rollout submits directly to Play without automatic retries.
+Changes can take time to appear. If the result is uncertain, check the
+product in Play before trying again.
 
 ### Base plan regions
 

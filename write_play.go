@@ -48,6 +48,7 @@ const (
 	dispatchMigratePlanPrices       = "migrate_base_plan_prices"
 	dispatchPlanRegions             = "base_plan_regions"
 	dispatchPlanPrices              = "plan_prices"
+	dispatchOptionRegions           = "purchase_option_regions"
 	dispatchProductPrices           = "product_prices"
 	// dispatchUpload uploads an artifact and, unless asked not to, adds it to a
 	// track — both inside one edit, because an artifact uploaded into an edit
@@ -241,7 +242,7 @@ func playApplyNote(dispatch string) string {
 		return "Two confirmations required. The final confirmation submits the deletion directly to Play. Changes can take a few hours to propagate."
 	case dispatchMigratePlanPrices:
 		return "Two confirmations required. The final confirmation submits the migration directly to Play. Changes can take a few hours to propagate. Acceptance does not mean billing has completed."
-	case dispatchPlanRegions:
+	case dispatchPlanRegions, dispatchOptionRegions:
 		return "Confirmation submits regional changes directly to Play. Changes can take a few hours to propagate."
 	case dispatchPlanPrices, dispatchProductPrices:
 		return "Confirming submits the price change directly to Play. It can take a few hours to reach all new purchases."
@@ -277,6 +278,8 @@ func (c *Client) applyMutation(ctx context.Context, p *PendingMutation) (*applyO
 		return c.applyProductOfferState(ctx, p)
 	case dispatchCancelProductOffer:
 		return c.applyCancelProductOffer(ctx, p)
+	case dispatchOptionRegions:
+		return c.applyOptionRegions(ctx, p)
 	case dispatchProductPrices:
 		return c.applyProductPrices(ctx, p)
 	case dispatchDeleteSubscription:

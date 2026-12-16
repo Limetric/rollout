@@ -69,9 +69,13 @@ type SetBasePlanRegionsArgs struct {
 // and nulls. None can reliably express an intentional availability change.
 func (c *planRegionChanges) UnmarshalJSON(data []byte) error {
 	type plain planRegionChanges
+	return decodeRegionChanges(data, (*plain)(c))
+}
+
+func decodeRegionChanges(data []byte, out any) error {
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.DisallowUnknownFields()
-	if err := d.Decode((*plain)(c)); err != nil {
+	if err := d.Decode(out); err != nil {
 		return fmt.Errorf("decode regional changes: %w", err)
 	}
 	d = json.NewDecoder(bytes.NewReader(data))
@@ -96,7 +100,7 @@ func checkRegionJSON(d *json.Decoder) error {
 				}
 				name, _ := key.(string)
 				switch name {
-				case "regionalConfigs", "otherRegionsConfig", "regionCode", "newSubscriberAvailability", "price", "currencyCode", "units", "nanos", "usdPrice", "eurPrice":
+				case "regionalPricingAndAvailabilityConfigs", "newRegionsConfig", "availability", "regionalConfigs", "otherRegionsConfig", "regionCode", "newSubscriberAvailability", "price", "currencyCode", "units", "nanos", "usdPrice", "eurPrice":
 				default:
 					return fmt.Errorf("unexpected field %q — use exact Play field names", name)
 				}
@@ -449,10 +453,7 @@ func (c *Client) applyPlanRegions(ctx context.Context, p *PendingMutation) (*app
 	if err != nil {
 		return nil, fmt.Errorf("recheck %s — run a fresh preview: %w", target, err)
 	}
-	query := url.Values{"updateMask": {"basePlans"}, "regionsVersion.version": {i.Version}}
-	client := *c.http
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	result, err := c.fetch(ctx, c.cfg.BaseURL+"/"+publisherAPIPath+"/"+path, http.MethodPatch, query, patch, fetchOptions{client: &client, accept: "application/json", policy: retryNever, requireOK: true})
+	result, err := c.patchRegionalCollection(ctx, path, "basePlans", i.Version, patch)
 	if err != nil {
 		return nil, fmt.Errorf("update %s — check the outcome and permissions in Play Console before retrying: %w", target, err)
 	}
@@ -461,6 +462,15 @@ func (c *Client) applyPlanRegions(ctx context.Context, p *PendingMutation) (*app
 		return nil, fmt.Errorf("could not verify all regional changes for %s — verify the outcome in Play Console before retrying", target)
 	}
 	return &applyOutcome{Detail: p.Summary + " Submitted directly to Play. Changes can take a few hours to propagate."}, nil
+}
+
+// Both masks replace an entire child collection. Never follow a redirect
+// or replay an uncertain write, and require a complete resource response.
+func (c *Client) patchRegionalCollection(ctx context.Context, path, mask, version string, patch any) ([]byte, error) {
+	query := url.Values{"updateMask": {mask}, "regionsVersion.version": {version}}
+	client := *c.http
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return c.fetch(ctx, c.cfg.BaseURL+"/"+publisherAPIPath+"/"+path, http.MethodPatch, query, patch, fetchOptions{client: &client, accept: "application/json", policy: retryNever, requireOK: true})
 }
 
 func init() { basePlanCmd.AddCommand(newPlanRegionsCmd()) }

@@ -180,6 +180,7 @@ rollout play convert-region-prices --price USD:4.99 --format table
 
 rollout play product set --sku coins_100 --from-file product.json
 rollout play product set-prices --id premium --purchase-option buy --price IN:INR:199
+rollout play product purchase-option set-regions --id premium --purchase-option permanent --from-file regions.json
 rollout play product purchase-option set-state --id premium --purchase-option weekend --state inactive
 rollout play product purchase-option delete --id premium --purchase-option seasonal
 rollout play product delete --id premium
@@ -247,6 +248,12 @@ misleading:
   availability. Always pass `--purchase-option`, even for a single option.
   Verify the buy or rent kind and the product's regions version in the preview.
   Avoid concurrent edits from Play Console or a different state directory.
+- **`product purchase-option set-regions` keeps the option's global state.**
+  Put `regionalPricingAndAvailabilityConfigs` or `newRegionsConfig` in the
+  changes file. Supply availability and a full local price for new regions.
+  Future defaults use USD and EUR. Use `NO_LONGER_AVAILABLE` only to disable
+  a previously `AVAILABLE` setting. Review prices, availability and the
+  product's automatic regions version before confirming once.
 - **`subscription base-plan set-prices` keeps legacy renewal prices.**
   Prepaid top-ups count as new purchases. Prices may take a few hours to
   propagate. For older subscription catalogs, use `--regions-version YYYY/MM`
@@ -378,7 +385,8 @@ Every command below is `rollout play <command>`; the shared ones (`confirm`,
 `release halt`, `release resume`, `release complete`, `promote`, `testers set`,
 `countries set`, `deobfuscation upload`, `listing set`, `listing delete`,
 `listing sync`, `images upload`, `images delete`, `details set`,
-`product set`, `product delete`, `product set-prices`, `product purchase-option set-state`,
+`product set`, `product delete`, `product set-prices`, `product purchase-option set-regions`,
+`product purchase-option set-state`,
 `product purchase-option delete`,
 `product offer set-state`, `product offer cancel`,
 `product offer delete`, `subscription base-plan set-prices`, `subscription base-plan set-regions`,
