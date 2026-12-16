@@ -185,6 +185,7 @@ rollout play product purchase-option update --id premium --purchase-option weeke
 rollout play product purchase-option set-regions --id premium --purchase-option permanent --from-file regions.json
 rollout play product purchase-option set-state --id premium --purchase-option weekend --state inactive
 rollout play product purchase-option delete --id premium --purchase-option seasonal
+rollout play product create --id premium --from-file product.json
 rollout play product update --id premium --from-file changes.json
 rollout play product delete --id premium
 rollout play subscription base-plan set-prices --id premium --base-plan monthly --price IN:INR:199
@@ -241,6 +242,12 @@ misleading:
   the complete list of offers. Every offer must be a draft. Use `--cascade`
   only with explicit approval to delete all listed offers. Pause external
   edits because a cascade can also delete offers added after the final check.
+- **`product create` requires a new one-time product ID.** Pass the ID as
+  `--id`. Put localized `listings` and `purchaseOptions` in the file. Each
+  option needs a unique `purchaseOptionId`, one buy or rent kind, availability
+  and local prices. Review all terms and the quoted regions version before
+  confirming once. Pause external edits because Play can update a product
+  created after the last absence check. Activate options separately.
 - **`product update` edits an existing one-time product.** Supply changed
   fields only. Merge listings by `languageCode`, giving both title and
   description for new locales. Use `removeListings` for removals and retain
@@ -415,7 +422,7 @@ Every command below is `rollout play <command>`; the shared ones (`confirm`,
 `release halt`, `release resume`, `release complete`, `promote`, `testers set`,
 `countries set`, `deobfuscation upload`, `listing set`, `listing delete`,
 `listing sync`, `images upload`, `images delete`, `details set`,
-`product set`, `product update`, `product delete`, `product set-prices`,
+`product set`, `product create`, `product update`, `product delete`, `product set-prices`,
 `product purchase-option create`, `product purchase-option update`,
 `product purchase-option set-regions`,
 `product purchase-option set-state`,

@@ -13,6 +13,7 @@ Everything `rollout` does with Google Play, and what you need to set up first.
 - [CSV report exports](#csv-report-exports)
 - [Release semantics](#release-semantics)
 - [Monetization semantics](#monetization-semantics)
+  - [Creating a one-time product](#creating-a-one-time-product)
   - [One-time product metadata](#one-time-product-metadata)
   - [Creating and updating purchase options](#creating-and-updating-purchase-options)
   - [Purchase option regions](#purchase-option-regions)
@@ -203,6 +204,10 @@ rollout play convert-region-prices --price USD:4.99 --format table
 rollout play product offer delete --id premium --purchase-option buy --offer winter
 rollout confirm <first-token>
 rollout confirm <second-token>
+
+# Create a one-time product with initial purchase options
+rollout play product create --id premium --from-file product.json
+rollout confirm <token>
 
 # Update a one-time product's listings and tags
 rollout play product update --id premium --from-file changes.json
@@ -403,6 +408,7 @@ Monetization:
 | `play_products` | In-app products: legacy managed products and one-time products, merged |
 | `play_convert_region_prices` | Quote local prices, tax amounts and other-region defaults from one source price |
 | `play_get_product` | Inspect a one-time product by ID, including all purchase options and regional prices |
+| `play_create_product` | Create a one-time product with localized listings, draft purchase options and initial regional prices |
 | `play_update_one_time_product` | Update localized listings, offer tags, tax and compliance settings and payment restrictions on a one-time product |
 | `play_delete_product` | Permanently delete a one-time product and all its purchase options (two confirmations, no offers allowed) |
 | `play_product_offers` | List offers for one buy or rent option on a one-time product |
@@ -533,7 +539,7 @@ decides what can write to it.
 | Resource | Holds | Written by |
 | --- | --- | --- |
 | `inappproducts` | Managed products (the original catalogue) | `play_update_product` |
-| `monetization.oneTimeProducts` | One-time products with purchase options and offers | `play_update_one_time_product`, `play_delete_product`, `play_set_product_prices`, `play_create_purchase_option`, `play_update_purchase_option`, `play_set_purchase_option_regions`, `play_set_purchase_option_state`, `play_delete_purchase_option`, `play_set_product_offer_state`, `play_cancel_product_offer`, `play_delete_product_offer` |
+| `monetization.oneTimeProducts` | One-time products with purchase options and offers | `play_create_product`, `play_update_one_time_product`, `play_delete_product`, `play_set_product_prices`, `play_create_purchase_option`, `play_update_purchase_option`, `play_set_purchase_option_regions`, `play_set_purchase_option_state`, `play_delete_purchase_option`, `play_set_product_offer_state`, `play_cancel_product_offer`, `play_delete_product_offer` |
 | `monetization.subscriptions` | Subscriptions, their base plans, and offers | `play_update_subscription`, `play_delete_subscription`, `play_set_base_plan_prices`, `play_set_base_plan_regions`, `play_migrate_base_plan_prices`, `play_set_base_plan_state`, `play_delete_base_plan`, `play_set_offer_state`, `play_delete_subscription_offer` |
 
 `play_products` reads the first two and tags every row with its source.
@@ -895,6 +901,72 @@ only to report that the API will not do it — worse than its absence, because a
 agent has to call it to find that out — so there isn't one.
 `rollout play subscriptions --show-archived` still surfaces subscriptions
 archived before Play withdrew the feature.
+
+### Creating a one-time product
+
+Use `product create` for a new one-time product ID. Start the ID with a
+lowercase letter or digit and use only lowercase letters, digits, underscores
+and periods. The `android.test` prefix is reserved. For an existing product,
+use [product update](#one-time-product-metadata). The legacy managed product
+command is `product set`.
+
+This `play_create_product` request creates a product with one buy option
+priced at EUR 4.49 in Germany. For the [CLI example](#everyday-commands),
+save only the inner `product` object as `product.json`. Pass the product ID
+as `--id` and keep each `purchaseOptionId` in the file. Override the
+configured app with `--package` or `package_name`.
+
+```json
+{
+  "product_id": "premium",
+  "product": {
+    "listings": [
+      {"languageCode": "en-US", "title": "Premium", "description": "Unlock offline access"}
+    ],
+    "purchaseOptions": [
+      {
+        "purchaseOptionId": "permanent",
+        "buyOption": {"multiQuantityEnabled": false},
+        "regionalPricingAndAvailabilityConfigs": [
+          {
+            "regionCode": "DE",
+            "availability": "AVAILABLE",
+            "price": {"currencyCode": "EUR", "units": "4", "nanos": 490000000}
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+- Supply at least one listing with a unique language code, title and
+  description. Optional [product metadata](#one-time-product-metadata)
+  includes tags, tax and compliance settings and payment restrictions.
+- Include 1–100 [purchase options](#creating-and-updating-purchase-options).
+  Each needs a unique ID of up to 63 lowercase letters, digits or hyphens
+  starting with a letter or digit. Choose exactly one of `buyOption` or
+  `rentOption`. Only one buy option can be `legacyCompatible`.
+- Give each option explicit availability and positive local prices for
+  its initial markets. To cover future markets, include `newRegionsConfig`
+  with `AVAILABLE` and both USD and EUR prices. Options start in `DRAFT`.
+  Activation and promotional offers are separate.
+
+At preview and confirmation, Rollout requests a USD 1 quote to get Play's
+regions version and check local currencies, then checks that the product
+is missing. Only a product-specific not-found response permits creation.
+Review the app, ID, version, metadata and every option and price. Confirm
+once with `rollout confirm <token>` or call `play_create_product` with
+`{"confirm":"<token>"}`. The token stores the validated product. Preview
+again to use a revised file.
+
+**Pause external edits during creation.** Rollout repeats the checks under
+the shared product lock and stops if the product appears or the version
+changes. Play's `allowMissing` request can still update a product another
+editor creates between the final check and submission. Rollout sends one
+direct request without automatic retries. Check the returned product ID
+and option states. Changes can take time to appear. If the result is
+uncertain, inspect the product in Play before trying again.
 
 ### One-time product metadata
 

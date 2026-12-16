@@ -46,6 +46,7 @@ const (
 	dispatchDeleteBasePlan          = "delete_base_plan"
 	dispatchDeleteSubscriptionOffer = "delete_subscription_offer"
 	dispatchMigratePlanPrices       = "migrate_base_plan_prices"
+	dispatchCreateProduct           = "create_one_time_product"
 	dispatchUpdateOneTimeProduct    = "update_one_time_product"
 	dispatchUpdateSubscription      = "update_subscription"
 	dispatchPlanRegions             = "base_plan_regions"
@@ -245,7 +246,7 @@ func playApplyNote(dispatch string) string {
 		return "Two confirmations required. The final confirmation submits the deletion directly to Play. Changes can take a few hours to propagate."
 	case dispatchMigratePlanPrices:
 		return "Two confirmations required. The final confirmation submits the migration directly to Play. Changes can take a few hours to propagate. Acceptance does not mean billing has completed."
-	case dispatchPurchaseOption, dispatchUpdateOneTimeProduct:
+	case dispatchCreateProduct, dispatchPurchaseOption, dispatchUpdateOneTimeProduct:
 		return "Confirmation submits one-time product changes directly to Play. Changes can take a few hours to propagate."
 	case dispatchUpdateSubscription:
 		return "Confirmation submits subscription changes directly to Play. Changes can take a few hours to propagate."
@@ -299,6 +300,8 @@ func (c *Client) applyMutation(ctx context.Context, p *PendingMutation) (*applyO
 		return c.applyDeleteSubscriptionOffer(ctx, p)
 	case dispatchMigratePlanPrices:
 		return c.applyMigratePlanPrices(ctx, p)
+	case dispatchCreateProduct:
+		return c.applyCreateProduct(ctx, p)
 	case dispatchUpdateOneTimeProduct:
 		return c.applyUpdateOneTimeProduct(ctx, p)
 	case dispatchUpdateSubscription:

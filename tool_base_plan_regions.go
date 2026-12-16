@@ -467,7 +467,10 @@ func (c *Client) applyPlanRegions(ctx context.Context, p *PendingMutation) (*app
 // Both masks replace an entire child collection. Never follow a redirect
 // or replay an uncertain write, and require a complete resource response.
 func (c *Client) patchRegionalCollection(ctx context.Context, path, mask, version string, patch any) ([]byte, error) {
-	query := url.Values{"updateMask": {mask}, "regionsVersion.version": {version}}
+	return c.patchCatalogue(ctx, path, url.Values{"updateMask": {mask}, "regionsVersion.version": {version}}, patch)
+}
+
+func (c *Client) patchCatalogue(ctx context.Context, path string, query url.Values, patch any) ([]byte, error) {
 	client := *c.http
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return c.fetch(ctx, c.cfg.BaseURL+"/"+publisherAPIPath+"/"+path, http.MethodPatch, query, patch, fetchOptions{client: &client, accept: "application/json", policy: retryNever, requireOK: true})

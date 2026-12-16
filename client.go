@@ -273,6 +273,7 @@ func (c *Client) fetch(ctx context.Context, rawURL, method string, query url.Val
 // code from Google's error envelope, which is what the actionable messages key
 // off. A transport failure (no response at all) is a plain error, not this type.
 type apiError struct {
+	Code    int // Code in the Google error envelope, zero for an unstructured response.
 	Status  int
 	Reason  string
 	Message string
@@ -345,6 +346,7 @@ func parseAPIError(status int, body []byte) error {
 	}
 	err := &apiError{Status: status}
 	if json.Unmarshal(body, &envelope) == nil && envelope.Error.Message != "" {
+		err.Code = envelope.Error.Code
 		err.Message = envelope.Error.Message
 		err.Reason = envelope.Error.Status
 		if len(envelope.Error.Errors) > 0 {
