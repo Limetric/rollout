@@ -105,3 +105,23 @@ func TestUpdateSubscriptionNewListingAndExplicitFalse(t *testing.T) {
 		t.Fatal(api.seen()[4].Body)
 	}
 }
+
+func TestSubscriptionChangesOmittedFalse(t *testing.T) {
+	for _, input := range []string{
+		`{"isTokenizedDigitalAsset":false,"taxRateInfoByRegionCode":{"US":{"eligibleForStreamingServiceTaxRate":false}}}`,
+		`{"productTaxCategoryCode":"books","taxRateInfoByRegionCode":{"US":{"eligibleForStreamingServiceTaxRate":false}}}`,
+	} {
+		var fields map[string]any
+		if err := json.Unmarshal([]byte(input), &fields); err != nil {
+			t.Fatal(err)
+		}
+		doc := map[string]any{}
+		d := subscriptionDiff{before: map[string]string{}}
+		if err := d.mergeFields(doc, fields, ""); err != nil {
+			t.Fatal(err)
+		}
+		if len(d.lines) != len(doc) || doc["taxRateInfoByRegionCode"] != nil || doc["isTokenizedDigitalAsset"] != nil || doc["productTaxCategoryCode"] != fields["productTaxCategoryCode"] {
+			t.Fatalf("spurious changes %v, %v", d.lines, doc)
+		}
+	}
+}

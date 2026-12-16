@@ -128,10 +128,13 @@ func (d *subscriptionDiff) mergeFields(dst, src map[string]any, prefix string) e
 				}
 				obj = map[string]any{}
 			}
+			start := len(d.lines)
 			if err := d.mergeFields(obj, fields, prefix+k+"."); err != nil {
 				return err
 			}
-			dst[k] = obj
+			if len(d.lines) > start {
+				dst[k] = obj
+			}
 			continue
 		}
 		old := dst[k]
@@ -141,6 +144,8 @@ func (d *subscriptionDiff) mergeFields(dst, src map[string]any, prefix string) e
 		}
 		if old == nil {
 			switch k {
+			case "isTokenizedDigitalAsset", "eligibleForStreamingServiceTaxRate":
+				old = false
 			case "description":
 				old = ""
 			case "benefits", "regionCodes":
@@ -148,7 +153,9 @@ func (d *subscriptionDiff) mergeFields(dst, src map[string]any, prefix string) e
 			}
 		}
 		d.change(prefix+k, old, v)
-		dst[k] = v
+		if !reflect.DeepEqual(old, v) {
+			dst[k] = v
+		}
 	}
 	return nil
 }
