@@ -17,6 +17,7 @@ Everything `rollout` does with Google Play, and what you need to set up first.
   - [One-time product metadata](#one-time-product-metadata)
   - [Creating and updating purchase options](#creating-and-updating-purchase-options)
   - [Purchase option regions](#purchase-option-regions)
+  - [Creating and editing one-time product offers](#creating-and-editing-one-time-product-offers)
   - [Subscription metadata](#subscription-metadata)
   - [Creating and updating base plans](#creating-and-updating-base-plans)
   - [Base plan regions](#base-plan-regions)
@@ -188,6 +189,14 @@ rollout confirm <second-token>
 # List offers for the buy option and inspect one by ID
 rollout play product offers --id premium --purchase-option buy --format table
 rollout play product offer get --id premium --purchase-option buy --offer sale
+
+# Create a draft discount on an existing buy option
+rollout play product offer create --id premium --purchase-option buy --offer sale --from-file sale.json
+rollout confirm <token>
+
+# Change only the US discount on that offer
+rollout play product offer update --id premium --purchase-option buy --offer sale --from-file discount.json
+rollout confirm <token>
 
 # Activate an eligible offer without changing its purchase option
 rollout play product offer set-state --id premium --purchase-option buy --offer sale --state active
@@ -436,6 +445,8 @@ Monetization:
 | `play_delete_product` | Permanently delete a one-time product and all its purchase options (two confirmations, no offers allowed) |
 | `play_product_offers` | List offers for one buy or rent option on a one-time product |
 | `play_get_product_offer` | Inspect one offer by product, purchase option and offer ID |
+| `play_create_product_offer` | [Create a draft discount, pre-order or game reward](#creating-and-editing-one-time-product-offers) |
+| `play_update_product_offer` | [Edit a one-time product offer](#creating-and-editing-one-time-product-offers) without changing its state |
 | `play_set_product_offer_state` | Activate or deactivate one eligible offer on a one-time product |
 | `play_cancel_product_offer` | Cancel an active pre-order before release and all associated pending orders (two confirmations) |
 | `play_delete_product_offer` | Permanently delete one draft offer from a buy or rent option (two confirmations) |
@@ -567,7 +578,7 @@ decides what can write to it.
 | Resource | Holds | Written by |
 | --- | --- | --- |
 | `inappproducts` | Managed products (the original catalogue) | `play_update_product` |
-| `monetization.oneTimeProducts` | One-time products with purchase options and offers | `play_create_product`, `play_update_one_time_product`, `play_delete_product`, `play_set_product_prices`, `play_create_purchase_option`, `play_update_purchase_option`, `play_set_purchase_option_regions`, `play_set_purchase_option_state`, `play_delete_purchase_option`, `play_set_product_offer_state`, `play_cancel_product_offer`, `play_delete_product_offer` |
+| `monetization.oneTimeProducts` | One-time products with purchase options and offers | `play_create_product`, `play_update_one_time_product`, `play_delete_product`, `play_set_product_prices`, `play_create_purchase_option`, `play_update_purchase_option`, `play_set_purchase_option_regions`, `play_set_purchase_option_state`, `play_delete_purchase_option`, `play_create_product_offer`, `play_update_product_offer`, `play_set_product_offer_state`, `play_cancel_product_offer`, `play_delete_product_offer` |
 | `monetization.subscriptions` | Subscriptions, their base plans, and offers | `play_create_subscription`, `play_update_subscription`, `play_delete_subscription`, `play_set_base_plan_prices`, `play_create_base_plan`, `play_update_base_plan`, `play_set_base_plan_regions`, `play_migrate_base_plan_prices`, `play_set_base_plan_state`, `play_delete_base_plan`, `play_create_subscription_offer`, `play_update_subscription_offer`, `play_set_offer_state`, `play_delete_subscription_offer` |
 
 `play_products` reads the first two and tags every row with its source.
@@ -1218,6 +1229,101 @@ or version changed, preview again. Pause external edits during the final
 read and write. Rollout submits directly to Play without automatic retries.
 Changes can take time to appear. If the result is uncertain, check the
 product in Play before trying again.
+
+### Creating and editing one-time product offers
+
+Use `play_create_product_offer` with an unused offer ID on an existing
+purchase option. This example creates a draft with a 20% discount in the
+US and one redemption. Choose dates for your campaign before previewing.
+
+```json
+{
+  "product_id": "premium",
+  "purchase_option_id": "buy",
+  "offer_id": "sale",
+  "changes": {
+    "discountedOffer": {
+      "startTime": "2030-01-01T00:00:00Z",
+      "endTime": "2030-01-08T00:00:00Z",
+      "redemptionLimit": "1"
+    },
+    "regionalPricingAndAvailabilityConfigs": [
+      {"regionCode": "US", "availability": "AVAILABLE", "relativeDiscount": 0.2}
+    ]
+  }
+}
+```
+
+To change just the US discount to 25%, call `play_update_product_offer`
+with the same IDs. The schedule, redemption limit, availability, other
+markets and offer state stay unchanged.
+
+```json
+{
+  "product_id": "premium",
+  "purchase_option_id": "buy",
+  "offer_id": "sale",
+  "changes": {
+    "regionalPricingAndAvailabilityConfigs": [
+      {"regionCode": "US", "relativeDiscount": 0.25}
+    ]
+  }
+}
+```
+
+For the [CLI examples](#everyday-commands), save only the inner `changes`
+objects as `sale.json` and `discount.json`. Supply the three IDs separately.
+Use `--package` or MCP `package_name` to override the configured app.
+
+- Choose one [offer kind](https://developers.google.com/android-publisher/api-ref/rest/v3/monetization.onetimeproducts.purchaseOptions.offers).
+  You cannot switch kinds. Supplying the kind object again replaces it
+  in full, so include all schedule and limit fields you want to keep.
+- Use `discountedOffer` on a buy or rent option. Use RFC 3339 timestamps
+  with the start before the end. Both `discountedOffer` and
+  `gameRewardOffer` accept a string `redemptionLimit` from `"1"` to `"50"`.
+  Omitting the limit from that object or setting it to `"0"` allows
+  unlimited redemptions.
+- Game rewards require a buy option and `free: {}` in each market.
+  Play checks for a product icon.
+- For `preOrderOffer`, supply `startTime`, `endTime`, `releaseTime` and
+  the immutable `priceChangeBehavior`. Choose a future start and allow
+  at least 24 hours before the end. Schedule release at or after the end
+  and within 365 days of the start. Use
+  `PRE_ORDER_PRICE_CHANGE_BEHAVIOR_TWO_POINT_LOWEST` to charge the lower of
+  the initial and release prices or `PRE_ORDER_PRICE_CHANGE_BEHAVIOR_NEW_ORDERS_ONLY`
+  to keep the original price for existing orders.
+- [Configure pre-orders](https://support.google.com/googleplay/android-developer/answer/16430488?hl=en)
+  before activating the buy option. Play Console requires a start at least
+  three days in the future. Each available pre-order region needs
+  `AVAILABLE_IF_RELEASED` on the option. Release can only move later.
+  Move the start only between future dates. You cannot shorten a live
+  pre-order. Pre-orders become immutable one hour before release. Rollout
+  blocks disabling or removing active markets because that can cancel orders.
+- List each region once. A new market needs `AVAILABLE` and one pricing
+  choice. Use `noOverride: {}` for the purchase option price, a
+  `relativeDiscount` strictly between 0 and 1, or an `absoluteDiscount`
+  in local currency. For example, `{"currencyCode":"USD","units":"1"}`
+  takes one US dollar off the purchase option price. The remaining price
+  must be positive.
+- Existing regions merge by `regionCode`. Use `NO_LONGER_AVAILABLE` to
+  stop sales in a previously available market or list region codes in
+  `removeRegions` to remove them explicitly. Supplying `offerTags` replaces
+  all tags. Use `offerTags: []` to clear them.
+
+**Pause external edits before confirming.** Rollout checks the exact
+offer ID at preview and again under the product lock. Creation pins the
+product's regions version. Updates require an existing offer and pin its
+own version. Play can still update an offer created by another editor
+between the final absence check and the create request.
+
+Review the app, IDs, state, schedule, eligibility and regional prices.
+Confirm once with `rollout confirm <token>` or call the same MCP tool
+with `{"confirm":"<token>"}`. The token stores the validated changes.
+Preview again if you revise the file or relevant terms change. Rollout
+submits one request directly to Play without automatic retries. Changes
+can take a few hours to propagate. If the result is uncertain, inspect
+the offer before trying again. Activation, cancellation and deletion
+are separate commands.
 
 ### Creating and editing subscription offers
 
