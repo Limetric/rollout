@@ -459,3 +459,20 @@ func TestSubscriptionOfferOmittedAvailability(t *testing.T) {
 		t.Fatalf("unverified availability: %+v %v %v", res, err, api.calls())
 	}
 }
+
+func TestSubscriptionOfferRepair(t *testing.T) {
+	for _, tc := range []struct{ name, parent, offer, change string }{
+		{"lower base price", strings.Replace(offerEditParent(), "149", "29", 1), draftSubscriptionOffer, `{"phases":[{"duration":"P1M","recurrenceCount":1,"regionalConfigs":[{"regionCode":"IN","price":{"currencyCode":"INR","units":"19"}}]}]}`},
+		{"disable future markets", strings.Replace(offerEditParent(), `"otherRegionsConfig":{"newSubscriberAvailability":true`, `"otherRegionsConfig":{"newSubscriberAvailability":false`, 1), `{` + offerEditIdentity + `"state":"ACTIVE",` + offerEditPricing[1:], `{"otherRegionsConfig":{"otherRegionsNewSubscriberAvailability":false}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			isolateState(t)
+			api := offerEditFake{parent: tc.parent, offer: tc.offer}.server(t)
+			c := newTestClient(t, api)
+			token := stageOfferEdit(t, c, false, offerEditArgs(t, tc.change)).ConfirmToken
+			if res, err := runConfirm(t.Context(), c, token); err != nil || !res.Applied {
+				t.Fatalf("repair: %+v %v", res, err)
+			}
+		})
+	}
+}

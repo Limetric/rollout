@@ -20,61 +20,76 @@ func offerPlanTerms(plan, old, next map[string]any) (map[string]any, error) {
 	if plan["transitionTargetConfig"] != nil {
 		basis["transitionTargetConfig"] = plan["transitionTargetConfig"]
 	}
-	for n, doc := range []map[string]any{old, next} {
-		if doc == nil {
-			continue
-		}
-		type fields subscriptionOfferChanges
-		var offer fields
-		if err := json.Unmarshal(jsonRow(doc), &offer); err != nil {
+	// A price drop or disabled market may be why the operator is editing
+	// the offer. Pin the old markets but validate only their replacements.
+	if old != nil {
+		rows, _, err := indexCatalogueRows(old["regionalConfigs"], "regionCode")
+		if err != nil {
 			return nil, err
 		}
-		for _, r := range offer.Regions {
+		for _, v := range rows {
+			code := v.(map[string]any)["regionCode"].(string)
+			used[code] = markets[strings.ToLower(code)]
+		}
+		if old["otherRegionsConfig"] != nil {
+			basis["otherRegionsConfig"] = plan["otherRegionsConfig"]
+		}
+		for _, v := range old["phases"].([]any) {
+			if v.(map[string]any)["otherRegionsConfig"] != nil {
+				basis["otherRegionsConfig"] = plan["otherRegionsConfig"]
+			}
+		}
+	}
+	type fields subscriptionOfferChanges
+	var offer fields
+	if err := json.Unmarshal(jsonRow(next), &offer); err != nil {
+		return nil, err
+	}
+	for _, r := range offer.Regions {
+		parent := markets[strings.ToLower(r.Code)]
+		if parent == nil || parent["regionCode"] != r.Code {
+			return nil, fmt.Errorf("missing parent market %s", r.Code)
+		}
+		if r.Available != nil && *r.Available && parent["newSubscriberAvailability"] != true {
+			return nil, fmt.Errorf("base plan is unavailable in %s", r.Code)
+		}
+		used[r.Code] = parent
+	}
+	future, _ := plan["otherRegionsConfig"].(map[string]any)
+	if offer.Future != nil {
+		basis["otherRegionsConfig"] = future
+		if offer.Future.Available != nil && *offer.Future.Available && future["newSubscriberAvailability"] != true {
+			return nil, fmt.Errorf("enable future markets on the base plan first")
+		}
+	}
+	for _, phase := range offer.Phases {
+		if phase.Count > 1 && phase.Duration != period {
+			return nil, fmt.Errorf("repeating phase duration must match the base plan period %s", period)
+		}
+		for _, r := range phase.Regions {
 			parent := markets[strings.ToLower(r.Code)]
-			if parent == nil || parent["regionCode"] != r.Code {
-				return nil, fmt.Errorf("missing parent market %s", r.Code)
+			if err := checkOfferAmount(parent["price"], r.Price, r.Absolute, period == phase.Duration); err != nil {
+				return nil, fmt.Errorf("%s: %w", r.Code, err)
 			}
-			if r.Available != nil && *r.Available && parent["newSubscriberAvailability"] != true && n == 1 {
-				return nil, fmt.Errorf("base plan is unavailable in %s", r.Code)
-			}
-			used[r.Code] = parent
 		}
-		future, _ := plan["otherRegionsConfig"].(map[string]any)
-		if offer.Future != nil {
+		if f := phase.Future; f != nil {
 			basis["otherRegionsConfig"] = future
-			if offer.Future.Available != nil && *offer.Future.Available && future["newSubscriberAvailability"] != true {
-				return nil, fmt.Errorf("enable future markets on the base plan first")
-			}
-		}
-		for _, phase := range offer.Phases {
-			if phase.Count > 1 && phase.Duration != period {
-				return nil, fmt.Errorf("repeating phase duration must match the base plan period %s", period)
-			}
-			for _, r := range phase.Regions {
-				parent := markets[strings.ToLower(r.Code)]
-				if err := checkOfferAmount(parent["price"], r.Price, r.Absolute, period == phase.Duration); err != nil {
-					return nil, fmt.Errorf("%s: %w", r.Code, err)
+			for _, key := range []string{"usdPrice", "eurPrice"} {
+				var price, discount *regionMoneyInput
+				if f.Prices != nil {
+					price = f.Prices.USD
+					if key == "eurPrice" {
+						price = f.Prices.EUR
+					}
 				}
-			}
-			if f := phase.Future; f != nil {
-				basis["otherRegionsConfig"] = future
-				for _, key := range []string{"usdPrice", "eurPrice"} {
-					var price, discount *regionMoneyInput
-					if f.Prices != nil {
-						price = f.Prices.USD
-						if key == "eurPrice" {
-							price = f.Prices.EUR
-						}
+				if f.Absolute != nil {
+					discount = f.Absolute.USD
+					if key == "eurPrice" {
+						discount = f.Absolute.EUR
 					}
-					if f.Absolute != nil {
-						discount = f.Absolute.USD
-						if key == "eurPrice" {
-							discount = f.Absolute.EUR
-						}
-					}
-					if err := checkOfferAmount(future[key], price, discount, period == phase.Duration); err != nil {
-						return nil, fmt.Errorf("future %s: %w", key, err)
-					}
+				}
+				if err := checkOfferAmount(future[key], price, discount, period == phase.Duration); err != nil {
+					return nil, fmt.Errorf("future %s: %w", key, err)
 				}
 			}
 		}
