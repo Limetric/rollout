@@ -189,6 +189,8 @@ rollout play product create --id premium --from-file product.json
 rollout play product update --id premium --from-file changes.json
 rollout play product delete --id premium
 rollout play subscription base-plan set-prices --id premium --base-plan monthly --price IN:INR:199
+rollout play subscription base-plan create --id premium --base-plan quarterly --from-file plan.json
+rollout play subscription base-plan update --id premium --base-plan monthly --from-file changes.json
 rollout play subscription base-plan set-regions --id premium --base-plan monthly --from-file regions.json
 rollout play subscription base-plan migrate-prices --id premium --base-plan monthly --from-file migrations.json
 rollout play subscription base-plan set-state --id premium --base-plan monthly --state inactive
@@ -284,6 +286,14 @@ misleading:
   Prepaid top-ups count as new purchases. Prices may take a few hours to
   propagate. For older subscription catalogs, use `--regions-version YYYY/MM`
   to override Play’s current version.
+- **`subscription base-plan create` adds a draft plan.** Supply one plan
+  type, billing period and initial regional terms. Check the prices and
+  regions version even with `--regions-version YYYY/MM`. Confirm once.
+  Activate separately.
+- **`subscription base-plan update` preserves state and billing period.**
+  Supply changed settings only. Check full tag replacements, explicit
+  resets and `clearTransitionTarget` before confirming once. Use separate
+  commands for regional changes, activation and deletion.
 - **`subscription base-plan set-regions` controls new signups.** For
   example, `{"regionalConfigs":[{"regionCode":"DE","newSubscriberAvailability":false}]}`
   closes Germany while preserving its price. Specify availability for
@@ -428,7 +438,9 @@ Every command below is `rollout play <command>`; the shared ones (`confirm`,
 `product purchase-option set-state`,
 `product purchase-option delete`,
 `product offer set-state`, `product offer cancel`,
-`product offer delete`, `subscription base-plan set-prices`, `subscription base-plan set-regions`,
+`product offer delete`, `subscription base-plan set-prices`,
+`subscription base-plan create`, `subscription base-plan update`,
+`subscription base-plan set-regions`,
 `subscription base-plan migrate-prices`,
 `subscription base-plan set-state`,
 `subscription base-plan delete`, `subscription offer set-state`, `subscription offer delete`,

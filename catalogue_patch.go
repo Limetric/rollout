@@ -152,7 +152,13 @@ func (d *catalogueDiff) mergeFields(dst, src map[string]any, prefix string) erro
 				old = "WITHDRAWAL_RIGHT_DIGITAL_CONTENT"
 			case "streamingTaxType":
 				old = noStreamingTax
-			case "expirationPeriod", "description":
+			case "resubscribeState":
+				old = "RESUBSCRIBE_STATE_ACTIVE"
+			case "prorationMode":
+				old = "SUBSCRIPTION_PRORATION_MODE_CHARGE_ON_NEXT_BILLING_DATE"
+			case "timeExtension":
+				old = "TIME_EXTENSION_ACTIVE"
+			case "legacyCompatibleSubscriptionOfferId", "accountHoldDuration", "expirationPeriod", "description":
 				old = ""
 			case "benefits", "regionCodes", "offerTags":
 				old = []any{}

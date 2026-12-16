@@ -18,6 +18,7 @@ Everything `rollout` does with Google Play, and what you need to set up first.
   - [Creating and updating purchase options](#creating-and-updating-purchase-options)
   - [Purchase option regions](#purchase-option-regions)
   - [Subscription metadata](#subscription-metadata)
+  - [Creating and updating base plans](#creating-and-updating-base-plans)
   - [Base plan regions](#base-plan-regions)
   - [Migrating legacy renewal prices](#migrating-legacy-renewal-prices)
 - [Guard rails](#guard-rails)
@@ -247,6 +248,16 @@ rollout play subscription base-plan set-prices --id premium --base-plan monthly 
   --price IN:INR:199 --price DE:EUR:4.99
 rollout confirm <token>
 
+# Add a quarterly base plan to an existing subscription
+rollout play subscription base-plan create --id premium --base-plan quarterly \
+  --from-file plan.json
+rollout confirm <token>
+
+# Edit an existing monthly plan
+rollout play subscription base-plan update --id premium --base-plan monthly \
+  --from-file changes.json
+rollout confirm <token>
+
 # Change new signups and future-market defaults for one plan
 rollout play subscription base-plan set-regions --id premium --base-plan monthly \
   --from-file regions.json
@@ -428,6 +439,8 @@ Monetization:
 | `play_set_purchase_option_state` | Activate or deactivate one buy or rent option (two confirmations to deactivate) |
 | `play_delete_purchase_option` | Delete one draft purchase option (two confirmations, explicit cascade required for draft offers) |
 | `play_set_base_plan_prices` | Preview and change local prices in selected regions of one base plan |
+| `play_create_base_plan` | Add a draft auto-renewing, prepaid or installment plan with initial regional terms |
+| `play_update_base_plan` | Edit one base plan's settings, transition target or tags while preserving its state |
 | `play_set_base_plan_regions` | Set new subscriber availability, local prices and future-market defaults for one base plan |
 | `play_migrate_base_plan_prices` | Move legacy subscriber cohorts to current base plan prices in selected regions (two confirmations) |
 | `play_set_base_plan_state` | Activate or deactivate a base plan (two confirmations to deactivate) |
@@ -540,7 +553,7 @@ decides what can write to it.
 | --- | --- | --- |
 | `inappproducts` | Managed products (the original catalogue) | `play_update_product` |
 | `monetization.oneTimeProducts` | One-time products with purchase options and offers | `play_create_product`, `play_update_one_time_product`, `play_delete_product`, `play_set_product_prices`, `play_create_purchase_option`, `play_update_purchase_option`, `play_set_purchase_option_regions`, `play_set_purchase_option_state`, `play_delete_purchase_option`, `play_set_product_offer_state`, `play_cancel_product_offer`, `play_delete_product_offer` |
-| `monetization.subscriptions` | Subscriptions, their base plans, and offers | `play_update_subscription`, `play_delete_subscription`, `play_set_base_plan_prices`, `play_set_base_plan_regions`, `play_migrate_base_plan_prices`, `play_set_base_plan_state`, `play_delete_base_plan`, `play_set_offer_state`, `play_delete_subscription_offer` |
+| `monetization.subscriptions` | Subscriptions, their base plans, and offers | `play_update_subscription`, `play_delete_subscription`, `play_set_base_plan_prices`, `play_create_base_plan`, `play_update_base_plan`, `play_set_base_plan_regions`, `play_migrate_base_plan_prices`, `play_set_base_plan_state`, `play_delete_base_plan`, `play_set_offer_state`, `play_delete_subscription_offer` |
 
 `play_products` reads the first two and tags every row with its source.
 Subscriptions are deliberately absent from it: Google's guidance is that
@@ -1266,6 +1279,94 @@ changed fields directly to Play without automatic retries. Changes can take
 time to appear. If Play omits cleared payment restrictions from the
 response, Rollout reads the subscription again to verify all requested
 changes. If the result is uncertain, check Play before trying again.
+
+### Creating and updating base plans
+
+Use `subscription base-plan create` for an unused plan ID on an existing
+subscription. Use `subscription base-plan update` for an existing plan.
+Pass the subscription and plan IDs separately from the changes. Override
+the configured app with `--package` or `package_name`.
+
+For the [CLI examples](#everyday-commands), save this as `plan.json`.
+Over MCP, call `play_create_base_plan` with `product_id` set to `premium`,
+`base_plan_id` set to `quarterly` and this object as `changes`.
+
+```json
+{
+  "autoRenewingBasePlanType": {"billingPeriodDuration": "P3M"},
+  "regionalConfigs": [
+    {
+      "regionCode": "DE",
+      "newSubscriberAvailability": true,
+      "price": {"currencyCode": "EUR", "units": "12", "nanos": 990000000}
+    }
+  ]
+}
+```
+
+Choose exactly one plan type. Include `newSubscriberAvailability` and a
+local price for every initial region. If you include `otherRegionsConfig`,
+supply availability and both USD and EUR prices. The plan starts in
+`DRAFT` even if a region allows new signups. Use `subscription base-plan set-state`
+to activate it. Use [base plan regions](#base-plan-regions) for later changes
+to regional terms or `otherRegionsConfig` defaults.
+
+This `play_update_base_plan` request changes the monthly plan's grace period
+and replaces its tags. For the CLI, save only the inner `changes` object as
+`changes.json`.
+
+```json
+{
+  "product_id": "premium",
+  "base_plan_id": "monthly",
+  "changes": {
+    "autoRenewingBasePlanType": {"gracePeriodDuration": "P7D"},
+    "offerTags": [{"tag": "monthly"}]
+  }
+}
+```
+
+**Plan settings.** Supply `billingPeriodDuration` on creation. The type and
+billing period are immutable. Omitted settings stay unchanged on update.
+
+- `autoRenewingBasePlanType` supports legacy billing. Only one plan can be
+  `legacyCompatible`. Set `legacyCompatibleSubscriptionOfferId` to an empty
+  string to remove the legacy offer selection.
+- `prepaidBasePlanType` uses `timeExtension` to control top-ups.
+- `installmentsBasePlanType` requires monthly billing (`P1M`), a
+  `committedPaymentsCount` of 3–24 and a `renewalType` specifying whether
+  renewal starts another commitment. All three are immutable. Enable
+  installments only in Brazil, France, Italy or Spain.
+- Auto-renewing and installment plans support `resubscribeState`,
+  `prorationMode`, `gracePeriodDuration` and `accountHoldDuration`. Grace
+  and account hold together must total 30–60 days. Set `accountHoldDuration`
+  to an empty string to restore Play's recommended hold.
+- `offerTags` replaces the entire tag list. Use `[]` to clear it. Linked
+  offers inherit plan tags in the billing library.
+
+**Transitions** apply to new purchases. Existing subscribers keep their
+original transition terms. On an auto-renewing plan without legacy
+compatibility, supply `transitionTargetConfig` with both `productId` and
+`basePlanId` for the destination. Choose another auto-renewing plan with
+the same billing period and coverage for the source markets. Active plans
+require an active destination. To remove a target on update, supply
+`"clearTransitionTarget": true` instead.
+
+Rollout resolves the current regions version. For older catalogues, use
+`--regions-version YYYY/MM` or `regions_version`. Creation uses a USD 1
+Play quote to check local currencies even with an override. Rollout
+keeps the prices you supply.
+
+Review the app, IDs, state, regions version and terms. Confirm once with
+`rollout confirm <token>` or call the same MCP tool with
+`{"confirm":"<token>"}`. The token stores the validated changes. Preview
+again to use a revised file. Rollout rereads the subscription under its
+shared lock and rechecks the plan's presence, targeted terms and version.
+Conflicts require a fresh preview. Rollout merges into the latest base
+plans, preserving sibling order, states, offers and unrelated settings.
+Pause external edits during the final read and write. Rollout submits the
+base plans directly to Play without automatic retries. Changes can take
+time to appear. If the result is uncertain, check Play before trying again.
 
 ### Base plan regions
 

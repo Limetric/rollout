@@ -151,6 +151,8 @@ func registerPlayTools(ctx context.Context, reg *toolRegistrar) error {
 		runMigrateBasePlanPrices)
 
 	addTool(reg, client, "update_subscription", "Preview changes to subscription listings, tax and compliance settings or payment restrictions. Confirm with the staged token to submit directly to Play.", runUpdateSubscription)
+	addTool(reg, client, "create_base_plan", "Preview adding a draft auto-renewing, prepaid or installment base plan with initial regional prices to an existing subscription. Confirm to submit directly to Play.", runCreateBasePlan)
+	addTool(reg, client, "update_base_plan", "Preview partial base plan settings, transition target or replacement tags. Confirmation preserves state and regional pricing.", runUpdateBasePlan)
 	addTool(reg, client, "set_base_plan_regions",
 		"Change availability and prices for selected base plan regions or future markets. Supply exact local prices. Preview first, then confirm. Does not migrate existing subscribers.",
 		runSetBasePlanRegions)
