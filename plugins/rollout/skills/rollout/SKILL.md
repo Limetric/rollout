@@ -293,7 +293,8 @@ misleading:
   a title for new locales. Use `removeListings` for non-default locales.
   Preview and confirmation of removals open a temporary Play edit. Wait
   for other clients using the same app and credentials to finish their
-  edits first, including releases from other state directories.
+  edits first, including releases using other lock directories. In CI,
+  share one private `ROLLOUT_EDIT_LOCK_DIR` across readers and writers.
   Review every removal and the full replacement lists for benefits and
   `restrictedPaymentCountries.regionCodes`. Empty arrays clear those lists.
   Verify regional `taxAndComplianceSettings` and the regions version before

@@ -985,10 +985,14 @@ the buyer's country. Previously listed countries omitted here lose that restrict
 - **Removals** require `removeListings`. List each locale once, either for
   editing or removal. Rollout checks the app's default language in a
   temporary Play edit and refuses to remove the default listing.
-  Rollout serializes edits per app across processes sharing its state
-  directory. Opening a Play edit can invalidate another edit for the same
+  Rollout serializes read and write edits per app using a per-user
+  directory under the OS temporary directory, independent of config.
+  In CI, set `ROLLOUT_EDIT_LOCK_DIR` to the same absolute, writable,
+  private directory for all readers and writers (mode 0700 on Unix).
+  Use a shared filesystem that supports file locking. Opening a Play edit
+  can invalidate another edit for the same
   app and credentials. Before previewing or confirming a removal, wait for
-  releases and other edits from external clients or separate state
+  releases and other edits from external clients or separate edit lock
   directories to finish.
 - **Tax and compliance** changes go under `taxAndComplianceSettings`.
   Rollout merges `taxRateInfoByRegionCode` by country key and

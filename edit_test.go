@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -259,6 +261,7 @@ func TestListingRemovalWaitsForReleaseEdit(t *testing.T) {
 	isolateState(t)
 	releaseAPI := newFakePlayAPI(t, editHandler{}.handler())
 	release := newTestClient(t, releaseAPI)
+	t.Setenv("ROLLOUT_EDIT_LOCK_DIR", filepath.Join(t.TempDir(), "edit-locks"))
 	api := subscriptionUpdateFake{}.server(t)
 	reader := newTestClient(t, api)
 	args := subscriptionUpdateArgs(t, `{"removeListings":["fr-FR"]}`)
@@ -284,4 +287,38 @@ func TestListingRemovalWaitsForReleaseEdit(t *testing.T) {
 		t.Fatalf("preview after release = %+v, %v", res, err)
 	}
 	assertEditDeleted(t, api)
+}
+
+func TestPlayEditWithoutWritableConfig(t *testing.T) {
+	api := newFakePlayAPI(t, editHandler{}.handler())
+	client := newTestClient(t, api)
+	// A regular file in place of the config root also fails under root,
+	// unlike permissions-based read-only fixtures.
+	blocked := filepath.Join(t.TempDir(), "blocked")
+	if err := os.WriteFile(blocked, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"HOME", "XDG_CONFIG_HOME", "AppData"} {
+		t.Setenv(key, blocked)
+	}
+	if _, err := stateDir(); err == nil {
+		t.Fatal("expected unavailable state directory")
+	}
+	for _, override := range []string{"", filepath.Join(t.TempDir(), "locks")} {
+		t.Setenv("ROLLOUT_EDIT_LOCK_DIR", override)
+		if _, err := runDetails(t.Context(), client, DetailsArgs{}); err != nil {
+			t.Fatal(err)
+		}
+		if override != "" {
+			entries, err := os.ReadDir(override)
+			if err != nil || len(entries) != 1 || !strings.HasPrefix(entries[0].Name(), "edit-") {
+				t.Fatalf("override locks %v, %v", entries, err)
+			}
+		}
+	}
+	t.Setenv("ROLLOUT_EDIT_LOCK_DIR", blocked)
+	before := len(api.calls())
+	if _, err := runDetails(t.Context(), client, DetailsArgs{}); err == nil || len(api.calls()) != before {
+		t.Fatalf("unusable override must fail before insert: %v, %v", err, api.calls())
+	}
 }

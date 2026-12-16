@@ -123,7 +123,7 @@ func (e *editSession) delete(ctx context.Context) error {
 // the cleanup exactly when it is needed.
 func (c *Client) withEdit(ctx context.Context, pkg string, commit bool, opts commitOptions, fn func(*editSession) error) (editID string, err error) {
 	// Even a read starts a new edit. Serialize insert through commit or
-	// cleanup across Rollout processes sharing this state directory.
+	// cleanup across Rollout processes sharing the edit lock directory.
 	lock, err := acquirePlayLock(ctx, "edit", pkg, "")
 	if err != nil {
 		return "", err

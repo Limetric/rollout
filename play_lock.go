@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -13,7 +14,13 @@ import (
 // The edit key uses the package alone. Product and subscription locks
 // keep their existing filenames so older CLI processes still participate.
 func playResourceLock(resource, pkg, product string) (*flock.Flock, error) {
-	dir, err := stateDir()
+	var dir string
+	var err error
+	if resource == "edit" {
+		dir, err = editLockDir()
+	} else {
+		dir, err = stateDir()
+	}
 	if err != nil {
 		return nil, fmt.Errorf("locate %s lock: %w", resource, err)
 	}
@@ -36,4 +43,27 @@ func acquirePlayLock(ctx context.Context, resource, pkg, product string) (*flock
 		return nil, fmt.Errorf("%s busy — try again", resource)
 	}
 	return lock, nil
+}
+
+// Both read and write edits use the same path, even if only one caller
+// can write local state. Never fall back to a second lock namespace.
+func editLockDir() (string, error) {
+	dir := os.Getenv("ROLLOUT_EDIT_LOCK_DIR")
+	if dir == "" {
+		dir = filepath.Join(os.TempDir(), fmt.Sprintf("rollout-edits-%d", os.Geteuid()))
+	}
+	if !filepath.IsAbs(dir) {
+		return "", fmt.Errorf("set ROLLOUT_EDIT_LOCK_DIR to an absolute path")
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return "", fmt.Errorf("set ROLLOUT_EDIT_LOCK_DIR to a writable private directory: %w", err)
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() || !privateLockDir(info) {
+		return "", fmt.Errorf("set ROLLOUT_EDIT_LOCK_DIR to a private directory owned by the current user, check %q", dir)
+	}
+	return dir, nil
 }
