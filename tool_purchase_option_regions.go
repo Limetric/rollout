@@ -340,6 +340,25 @@ func (i optionRegionsIntent) target(pkg string) ProductOffersArgs {
 func runSetPurchaseOptionRegions(ctx context.Context, c *Client, a SetPurchaseOptionRegionsArgs) (WriteResult, error) {
 	const tool = "set_purchase_option_regions"
 	if a.Confirm != "" {
+		// Check explicit IDs before consuming the token. Omitted IDs always
+		// refer to the preview, even if the configured package has changed.
+		if a.PackageName != "" || a.ProductID != "" || a.PurchaseOptionID != "" {
+			p, err := peekMutation(a.Confirm)
+			if err != nil {
+				return WriteResult{}, err
+			}
+			if p.Tool == tool && p.platform() == c.platformName() {
+				var staged optionRegionsIntent
+				if err := json.Unmarshal(p.Payload, &staged); err != nil {
+					return WriteResult{}, fmt.Errorf("decode staged regional terms: %w", err)
+				}
+				if (a.PackageName != "" && a.PackageName != p.PackageName) ||
+					(a.ProductID != "" && a.ProductID != staged.ProductID) ||
+					(a.PurchaseOptionID != "" && a.PurchaseOptionID != staged.PurchaseOptionID) {
+					return WriteResult{}, fmt.Errorf("confirmation conflicts with staged target %s — check the preview or stage a new change", staged.target(p.PackageName).optionPath())
+				}
+			}
+		}
 		return applyConfirmed(ctx, c, tool, a.Confirm)
 	}
 	if a.Changes == nil {

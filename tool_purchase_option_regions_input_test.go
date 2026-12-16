@@ -81,6 +81,15 @@ func TestOptionRegionsCLIStagedFile(t *testing.T) {
 	if err := os.WriteFile(file, []byte(mixedOptionChanges), 0600); err != nil {
 		t.Fatal(err)
 	}
+	for flag, value := range map[string]string{"--package": "com.other.app", "--id": "other", "--purchase-option": "weekend"} {
+		cmd := newOptionRegionsCmd()
+		cmd.SetArgs([]string{"--confirm", first.ConfirmToken, flag, value})
+		cmd.SetOut(&bytes.Buffer{})
+		cmd.SetErr(&bytes.Buffer{})
+		if err := cmd.ExecuteContext(t.Context()); err == nil || !strings.Contains(err.Error(), "staged target") || len(api.calls()) != 1 {
+			t.Fatalf("conflicting %s: %v, calls %v", flag, err, api.calls())
+		}
+	}
 	if first.Applied || first.ConfirmToken == "" || !call("--confirm", first.ConfirmToken).Applied {
 		t.Fatal("expected staged update")
 	}
@@ -116,7 +125,13 @@ func TestOptionRegionsMCP(t *testing.T) {
 	if err := json.Unmarshal([]byte(res.Content[0].(*mcp.TextContent).Text), &preview); err != nil || preview.ConfirmToken == "" || !strings.Contains(preview.Preview, "USD 4.000000001 / EUR 3, AVAILABLE") || !strings.Contains(preview.Preview, "pre-order") {
 		t.Fatalf("%v %v", preview, err)
 	}
-	if res, err := call(map[string]any{"confirm": preview.ConfirmToken}); err != nil || res.IsError || len(api.calls()) != 3 {
+	for key, value := range map[string]string{"package_name": "com.other.app", "product_id": "other", "purchase_option_id": "weekend"} {
+		res, err := call(map[string]any{"confirm": preview.ConfirmToken, key: value})
+		if err != nil || !res.IsError || !strings.Contains(res.Content[0].(*mcp.TextContent).Text, "staged target") || len(api.calls()) != 1 {
+			t.Fatalf("conflicting %s: %v, %v, calls %v", key, res, err, api.calls())
+		}
+	}
+	if res, err := call(map[string]any{"confirm": preview.ConfirmToken, "package_name": "com.example.app", "product_id": "premium", "purchase_option_id": "permanent"}); err != nil || res.IsError || len(api.calls()) != 3 {
 		t.Fatalf("%v, %v, %v", res, err, api.calls())
 	}
 }
