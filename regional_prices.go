@@ -1,17 +1,12 @@
 package main
 
 import (
-	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"path/filepath"
+
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
-
-	"github.com/gofrs/flock"
 )
 
 // Play Money stores whole units as an int64 string and fractions as billionths.
@@ -142,26 +137,4 @@ func mergeRegionalPrices(target map[string]json.RawMessage, field, label string,
 		target[field] = raw
 	}
 	return nil
-}
-
-func priceLock(resource, pkg, product string) (*flock.Flock, error) {
-	dir, err := stateDir()
-	if err != nil {
-		return nil, fmt.Errorf("locate %s price lock: %w", resource, err)
-	}
-	key := sha256.Sum256([]byte(pkg + "\x00" + product))
-	return flock.New(filepath.Join(dir, fmt.Sprintf("%s-%x.lock", resource, key))), nil
-}
-
-func acquirePriceLock(ctx context.Context, resource, pkg, product string) (*flock.Flock, error) {
-	lock, err := priceLock(resource, pkg, product)
-	if err != nil {
-		return nil, err
-	}
-	if ok, err := lock.TryLockContext(ctx, 50*time.Millisecond); err != nil {
-		return nil, fmt.Errorf("lock %s prices: %w", resource, err)
-	} else if !ok {
-		return nil, fmt.Errorf("%s price update busy — preview again", resource)
-	}
-	return lock, nil
 }

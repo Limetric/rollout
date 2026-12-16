@@ -36,10 +36,13 @@ type subscriptionTaxChanges struct {
 	Tokenized  *bool                          `json:"isTokenizedDigitalAsset,omitempty"`
 }
 
+// Play defines the zero enum as no telecommunications tax collected.
+const noStreamingTax = "STREAMING_TAX_TYPE_UNSPECIFIED"
+
 type subscriptionTaxRate struct {
 	Tier          *string `json:"taxTier,omitempty"`
 	Streaming     *bool   `json:"eligibleForStreamingServiceTaxRate,omitempty" jsonschema:"US only"`
-	StreamingType *string `json:"streamingTaxType,omitempty" jsonschema:"US only"`
+	StreamingType *string `json:"streamingTaxType,omitempty" jsonschema:"US only; STREAMING_TAX_TYPE_UNSPECIFIED clears telecommunications tax"`
 }
 
 type subscriptionAgeRating struct {
@@ -224,7 +227,7 @@ func (t subscriptionTaxChanges) validate() error {
 		}
 		if r.StreamingType != nil {
 			switch *r.StreamingType {
-			case "STREAMING_TAX_TYPE_TELCO_VIDEO_RENTAL", "STREAMING_TAX_TYPE_TELCO_VIDEO_SALES", "STREAMING_TAX_TYPE_TELCO_VIDEO_MULTI_CHANNEL", "STREAMING_TAX_TYPE_TELCO_AUDIO_RENTAL", "STREAMING_TAX_TYPE_TELCO_AUDIO_SALES", "STREAMING_TAX_TYPE_TELCO_AUDIO_MULTI_CHANNEL":
+			case noStreamingTax, "STREAMING_TAX_TYPE_TELCO_VIDEO_RENTAL", "STREAMING_TAX_TYPE_TELCO_VIDEO_SALES", "STREAMING_TAX_TYPE_TELCO_VIDEO_MULTI_CHANNEL", "STREAMING_TAX_TYPE_TELCO_AUDIO_RENTAL", "STREAMING_TAX_TYPE_TELCO_AUDIO_SALES", "STREAMING_TAX_TYPE_TELCO_AUDIO_MULTI_CHANNEL":
 			default:
 				return fmt.Errorf("%s: invalid streamingTaxType %q", code, *r.StreamingType)
 			}

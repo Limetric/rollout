@@ -47,6 +47,8 @@ func (d *subscriptionDiff) change(path string, old, next any) {
 		}
 		if next == nil {
 			b = "removed"
+		} else if strings.HasSuffix(path, ".US.streamingTaxType") && next == noStreamingTax {
+			b += " (no telecommunications tax collected)"
 		}
 		d.lines = append(d.lines, fmt.Sprintf("%s: %s → %s", path, a, b))
 	}
@@ -146,6 +148,8 @@ func (d *subscriptionDiff) mergeFields(dst, src map[string]any, prefix string) e
 			switch k {
 			case "isTokenizedDigitalAsset", "eligibleForStreamingServiceTaxRate":
 				old = false
+			case "streamingTaxType":
+				old = noStreamingTax
 			case "description":
 				old = ""
 			case "benefits", "regionCodes":
@@ -299,10 +303,13 @@ func normalizeSubscriptionFields(doc map[string]any) error {
 			delete(tax, "isTokenizedDigitalAsset")
 		}
 		rates, _ := tax["taxRateInfoByRegionCode"].(map[string]any)
-		for _, value := range rates {
+		for region, value := range rates {
 			row, _ := value.(map[string]any)
 			if row["eligibleForStreamingServiceTaxRate"] == false {
 				delete(row, "eligibleForStreamingServiceTaxRate")
+			}
+			if region == "US" && row["streamingTaxType"] == noStreamingTax {
+				delete(row, "streamingTaxType")
 			}
 		}
 	}

@@ -985,11 +985,18 @@ the buyer's country. Previously listed countries omitted here lose that restrict
 - **Removals** require `removeListings`. List each locale once, either for
   editing or removal. Rollout checks the app's default language in a
   temporary Play edit and refuses to remove the default listing.
+  Rollout serializes edits per app across processes sharing its state
+  directory. Opening a Play edit can invalidate another edit for the same
+  app and credentials. Before previewing or confirming a removal, wait for
+  releases and other edits from external clients or separate state
+  directories to finish.
 - **Tax and compliance** changes go under `taxAndComplianceSettings`.
   Rollout merges `taxRateInfoByRegionCode` by country key and
   `regionalProductAgeRatingInfos` by `regionCode` (currently US only).
   Regional tax fields include `taxTier`, `eligibleForStreamingServiceTaxRate`
-  and `streamingTaxType`. You can also set `eeaWithdrawalRightType`,
+  and `streamingTaxType`. Set the US `streamingTaxType` to
+  `STREAMING_TAX_TYPE_UNSPECIFIED` to stop collecting telecommunications
+  tax. Omitting the field preserves the current category. You can also set `eeaWithdrawalRightType`,
   `productTaxCategoryCode` and `isTokenizedDigitalAsset`. Omitted fields
   keep their values. An explicit `false` changes the setting.
 - **Payment restrictions** can be cleared with

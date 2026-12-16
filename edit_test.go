@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 // editHandler answers the four calls an edit lifecycle makes, so a test only
@@ -250,4 +251,37 @@ func TestCommitWithoutTheReviewFlagSendsNoQuery(t *testing.T) {
 			t.Errorf("commit sent query %q, want none", r.Query)
 		}
 	}
+}
+
+// An edit opened even for a read invalidates another active edit. Use
+// separate clients to exercise the same file lock as two CLI processes.
+func TestListingRemovalWaitsForReleaseEdit(t *testing.T) {
+	isolateState(t)
+	releaseAPI := newFakePlayAPI(t, editHandler{}.handler())
+	release := newTestClient(t, releaseAPI)
+	api := subscriptionUpdateFake{}.server(t)
+	reader := newTestClient(t, api)
+	args := subscriptionUpdateArgs(t, `{"removeListings":["fr-FR"]}`)
+	args.RegionsVersion = "2026/01"
+	_, err := release.withEdit(t.Context(), "com.example.app", true, commitOptions{}, func(*editSession) error {
+		_, err := release.withEdit(t.Context(), "com.other.app", false, commitOptions{}, func(*editSession) error { return nil })
+		if err != nil {
+			return err
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 150*time.Millisecond)
+		defer cancel()
+		res, err := runUpdateSubscription(ctx, reader, args)
+		if !errors.Is(err, context.DeadlineExceeded) || res.ConfirmToken != "" || len(api.calls()) != 1 || api.calls()[0] != "GET "+pricedSubscriptionPath {
+			t.Fatalf("preview during release = %+v, %v, calls %v", res, err, api.calls())
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := runUpdateSubscription(t.Context(), reader, args)
+	if err != nil || res.ConfirmToken == "" {
+		t.Fatalf("preview after release = %+v, %v", res, err)
+	}
+	assertEditDeleted(t, api)
 }

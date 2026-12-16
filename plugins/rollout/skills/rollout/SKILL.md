@@ -291,6 +291,9 @@ misleading:
 - **`subscription update` edits an existing subscription.** Pass only
   changed fields in the file. Merge `listings` by `languageCode` and include
   a title for new locales. Use `removeListings` for non-default locales.
+  Preview and confirmation of removals open a temporary Play edit. Wait
+  for other clients using the same app and credentials to finish their
+  edits first, including releases from other state directories.
   Review every removal and the full replacement lists for benefits and
   `restrictedPaymentCountries.regionCodes`. Empty arrays clear those lists.
   Verify regional `taxAndComplianceSettings` and the regions version before
