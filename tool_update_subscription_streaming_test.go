@@ -53,7 +53,7 @@ func TestUpdateSubscriptionStreamingTaxReset(t *testing.T) {
 			if (err == nil) != tc.success || res.Applied != tc.success || len(api.calls()) != 3 {
 				t.Fatalf("confirm = %+v, err = %v, calls = %v", res, err, api.calls())
 			}
-			checkSubscriptionPatch(t, api.seen()[2], pricedSubscriptionPath, args.RegionsVersion, "taxAndComplianceSettings", prefix+reset+rest)
+			checkCataloguePatch(t, api.seen()[2], pricedSubscriptionPath, args.RegionsVersion, "taxAndComplianceSettings", prefix+reset+rest)
 		})
 	}
 	t.Run("US only", func(t *testing.T) {

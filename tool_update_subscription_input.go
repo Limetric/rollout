@@ -55,19 +55,25 @@ type subscriptionAgeRating struct {
 func (c *subscriptionChanges) UnmarshalJSON(data []byte) error {
 	type plain subscriptionChanges
 	var decoded plain
-	d := json.NewDecoder(bytes.NewReader(data))
-	d.DisallowUnknownFields()
-	if err := d.Decode(&decoded); err != nil {
+	if err := decodeCatalogChanges(data, &decoded); err != nil {
 		return fmt.Errorf("decode subscription changes: %w", err)
-	}
-	if err := checkSubscriptionJSON(json.NewDecoder(bytes.NewReader(data)), ""); err != nil {
-		return err
 	}
 	*c = subscriptionChanges(decoded)
 	return nil
 }
 
-func checkSubscriptionJSON(d *json.Decoder, field string) error {
+// Each caller supplies its own typed schema. The token pass checks spelling
+// only after the decoder has checked that a field belongs in that schema.
+func decodeCatalogChanges(data []byte, out any) error {
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.DisallowUnknownFields()
+	if err := d.Decode(out); err != nil {
+		return err
+	}
+	return checkCatalogJSON(json.NewDecoder(bytes.NewReader(data)), "")
+}
+
+func checkCatalogJSON(d *json.Decoder, field string) error {
 	tok, err := d.Token()
 	if err != nil {
 		return err
@@ -91,7 +97,7 @@ func checkSubscriptionJSON(d *json.Decoder, field string) error {
 				seen[key] = true
 				if field != "taxRateInfoByRegionCode" {
 					switch key {
-					case "listings", "removeListings", "languageCode", "title", "description", "benefits",
+					case "offerTags", "tag", "regionalTaxConfigs", "listings", "removeListings", "languageCode", "title", "description", "benefits",
 						"taxAndComplianceSettings", "restrictedPaymentCountries", "regionCodes", "taxRateInfoByRegionCode",
 						"regionalProductAgeRatingInfos", "eeaWithdrawalRightType", "productTaxCategoryCode", "isTokenizedDigitalAsset",
 						"taxTier", "eligibleForStreamingServiceTaxRate", "streamingTaxType", "regionCode", "productAgeRatingTier":
@@ -100,7 +106,7 @@ func checkSubscriptionJSON(d *json.Decoder, field string) error {
 					}
 				}
 			}
-			if err := checkSubscriptionJSON(d, key); err != nil {
+			if err := checkCatalogJSON(d, key); err != nil {
 				return err
 			}
 		}
@@ -109,15 +115,9 @@ func checkSubscriptionJSON(d *json.Decoder, field string) error {
 	return err
 }
 
-func (c subscriptionChanges) validate() error {
-	if len(c.Listings) == 0 && len(c.RemoveListings) == 0 && c.Tax == nil && c.Restrictions == nil {
-		return fmt.Errorf("provide listing, tax or payment changes")
-	}
-	if c.Listings != nil && len(c.Listings) == 0 || c.RemoveListings != nil && len(c.RemoveListings) == 0 {
-		return fmt.Errorf("omit empty listings or removeListings; use explicit language codes for removal")
-	}
+func catalogLocaleValidator() func(string) error {
 	seen := map[string]bool{}
-	checkLocale := func(code string) error {
+	return func(code string) error {
 		tag, err := language.Parse(code)
 		if err != nil || tag == language.Und || strings.Contains(code, "_") {
 			return fmt.Errorf("invalid languageCode %q — use a BCP 47 tag such as en-US", code)
@@ -129,6 +129,16 @@ func (c subscriptionChanges) validate() error {
 		seen[key] = true
 		return nil
 	}
+}
+
+func (c subscriptionChanges) validate() error {
+	if len(c.Listings) == 0 && len(c.RemoveListings) == 0 && c.Tax == nil && c.Restrictions == nil {
+		return fmt.Errorf("provide listing, tax or payment changes")
+	}
+	if c.Listings != nil && len(c.Listings) == 0 || c.RemoveListings != nil && len(c.RemoveListings) == 0 {
+		return fmt.Errorf("omit empty listings or removeListings; use explicit language codes for removal")
+	}
+	checkLocale := catalogLocaleValidator()
 	for _, code := range c.RemoveListings {
 		if err := checkLocale(code); err != nil {
 			return err
@@ -159,25 +169,36 @@ func (c subscriptionChanges) validate() error {
 		}
 	}
 	if c.Restrictions != nil {
-		codes := c.Restrictions.RegionCodes
-		if codes == nil || *codes == nil {
-			return fmt.Errorf("supply regionCodes or [] to clear payment restrictions")
-		}
-		countries := map[string]bool{}
-		for _, code := range *codes {
-			// IsCountry also accepts CLDR-only territories. Payment restrictions
-			// specifically require an assigned ISO 3166-1 country.
-			r, err := language.ParseRegion(code)
-			if err != nil || !priceRegionPattern.MatchString(code) || !r.IsCountry() || r.ISO3() == "ZZZ" || r.Canonicalize() != r || countries[code] {
-				return fmt.Errorf("invalid or duplicate payment country %q — use unique uppercase ISO country codes", code)
-			}
-			countries[code] = true
+		if err := c.Restrictions.validate(); err != nil {
+			return err
 		}
 	}
 	if c.Tax != nil {
 		return c.Tax.validate()
 	}
 	return nil
+}
+
+func (p paymentRestrictions) validate() error {
+	codes := p.RegionCodes
+	if codes == nil || *codes == nil {
+		return fmt.Errorf("supply regionCodes or [] to clear payment restrictions")
+	}
+	countries := map[string]bool{}
+	for _, code := range *codes {
+		if !catalogISOCountry(code) || countries[code] {
+			return fmt.Errorf("invalid or duplicate payment country %q — use unique uppercase ISO country codes", code)
+		}
+		countries[code] = true
+	}
+	return nil
+}
+
+// IsCountry also recognizes CLDR-only territories; ISO fields require
+// an assigned ISO 3166-1 code.
+func catalogISOCountry(code string) bool {
+	r, err := language.ParseRegion(code)
+	return err == nil && priceRegionPattern.MatchString(code) && r.IsCountry() && r.ISO3() != "ZZZ" && r.Canonicalize() == r
 }
 
 func subscriptionTaxRegion(code string) bool {

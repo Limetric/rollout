@@ -183,6 +183,7 @@ rollout play product set-prices --id premium --purchase-option buy --price IN:IN
 rollout play product purchase-option set-regions --id premium --purchase-option permanent --from-file regions.json
 rollout play product purchase-option set-state --id premium --purchase-option weekend --state inactive
 rollout play product purchase-option delete --id premium --purchase-option seasonal
+rollout play product update --id premium --from-file changes.json
 rollout play product delete --id premium
 rollout play subscription base-plan set-prices --id premium --base-plan monthly --price IN:INR:199
 rollout play subscription base-plan set-regions --id premium --base-plan monthly --from-file regions.json
@@ -238,6 +239,13 @@ misleading:
   the complete list of offers. Every offer must be a draft. Use `--cascade`
   only with explicit approval to delete all listed offers. Pause external
   edits because a cascade can also delete offers added after the final check.
+- **`product update` edits an existing one-time product.** Supply changed
+  fields only. Merge listings by `languageCode`, giving both title and
+  description for new locales. Use `removeListings` for removals and retain
+  at least one listing. Check `taxAndComplianceSettings` by region. Review
+  the full `offerTags` and `restrictedPaymentCountries.regionCodes` replacements.
+  Empty arrays clear those lists. Purchase options and offers inherit product
+  tags. Verify the product's regions version and confirm once.
 - **`product delete` permanently removes the whole one-time product and all
   purchase options.** Its ID cannot be reused. Review all listings, settings,
   options and prices. Any dependent offer or incomplete inventory blocks
@@ -397,7 +405,7 @@ Every command below is `rollout play <command>`; the shared ones (`confirm`,
 `release halt`, `release resume`, `release complete`, `promote`, `testers set`,
 `countries set`, `deobfuscation upload`, `listing set`, `listing delete`,
 `listing sync`, `images upload`, `images delete`, `details set`,
-`product set`, `product delete`, `product set-prices`, `product purchase-option set-regions`,
+`product set`, `product update`, `product delete`, `product set-prices`, `product purchase-option set-regions`,
 `product purchase-option set-state`,
 `product purchase-option delete`,
 `product offer set-state`, `product offer cancel`,
