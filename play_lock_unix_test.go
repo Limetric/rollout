@@ -4,6 +4,7 @@ package main
 
 import (
 	"os"
+	"os/user"
 	"path/filepath"
 	"testing"
 )
@@ -45,5 +46,19 @@ func TestPlayEditLockChecksParentBeforeUse(t *testing.T) {
 	}
 	if _, err := checkedLockParent(filepath.Join(root, "missing")); !os.IsNotExist(err) {
 		t.Fatalf("missing parent: %v", err)
+	}
+}
+
+func TestPlayEditLockUsesAccountHomeAcrossSessions(t *testing.T) {
+	account, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ROLLOUT_EDIT_LOCK_DIR", "")
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	t.Setenv("TMPDIR", t.TempDir())
+	got, err := editLockParent()
+	if err != nil || got != account.HomeDir {
+		t.Fatalf("lock parent %q, want account home %q, err %v", got, account.HomeDir, err)
 	}
 }

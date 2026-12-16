@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
-	"runtime"
 	"time"
 
 	"github.com/gofrs/flock"
@@ -77,12 +76,8 @@ func editLockDir() (string, error) {
 // Use the OS account, independent of process-specific temp and config
 // settings. Never create a missing parent or switch paths on a lock error.
 func editLockParent() (string, error) {
-	if runtime.GOOS == "linux" {
-		dir := fmt.Sprintf("/run/user/%d", os.Geteuid())
-		if _, err := os.Lstat(dir); !os.IsNotExist(err) {
-			return checkedLockParent(dir)
-		}
-	}
+	// Login-scoped directories can appear or disappear while a scheduled
+	// release holds the lock. Use the same parent across login sessions.
 	account, err := user.Current()
 	if err != nil {
 		return "", err

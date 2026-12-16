@@ -986,9 +986,9 @@ the buyer's country. Previously listed countries omitted here lose that restrict
   editing or removal. Rollout checks the app's default language in a
   temporary Play edit and refuses to remove the default listing.
   Rollout serializes read and write edits per app. It uses
-  `.rollout-edit-locks` under the Linux runtime directory `/run/user/<uid>`
-  when present, otherwise under the account home directory. Changing
-  `TMPDIR` or the config location does not move the locks. If the default
+  `.rollout-edit-locks` under the OS account home directory across login
+  sessions. Changing `TMPDIR` or the config location does not move the locks.
+  If the default
   is unavailable or read-only, or CI jobs use separate filesystems,
   set `ROLLOUT_EDIT_LOCK_DIR` to the same absolute, writable,
   private directory for all readers and writers (mode 0700 on Unix).
