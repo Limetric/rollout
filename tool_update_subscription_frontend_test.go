@@ -116,7 +116,7 @@ func TestSubscriptionChangesOmittedFalse(t *testing.T) {
 			t.Fatal(err)
 		}
 		doc := map[string]any{}
-		d := subscriptionDiff{before: map[string]string{}}
+		d := catalogueDiff{before: map[string]string{}}
 		if err := d.mergeFields(doc, fields, ""); err != nil {
 			t.Fatal(err)
 		}

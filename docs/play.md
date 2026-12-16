@@ -13,6 +13,7 @@ Everything `rollout` does with Google Play, and what you need to set up first.
 - [CSV report exports](#csv-report-exports)
 - [Release semantics](#release-semantics)
 - [Monetization semantics](#monetization-semantics)
+  - [One-time product metadata](#one-time-product-metadata)
   - [Purchase option regions](#purchase-option-regions)
   - [Subscription metadata](#subscription-metadata)
   - [Base plan regions](#base-plan-regions)
@@ -202,6 +203,10 @@ rollout play product offer delete --id premium --purchase-option buy --offer win
 rollout confirm <first-token>
 rollout confirm <second-token>
 
+# Update a one-time product's listings and tags
+rollout play product update --id premium --from-file changes.json
+rollout confirm <token>
+
 # Change the buy price in India and the US, leaving rentals alone
 rollout play product set-prices --id premium --purchase-option buy \
   --price IN:INR:199 --price US:USD:4.99
@@ -387,6 +392,7 @@ Monetization:
 | `play_products` | In-app products: legacy managed products and one-time products, merged |
 | `play_convert_region_prices` | Quote local prices, tax amounts and other-region defaults from one source price |
 | `play_get_product` | Inspect a one-time product by ID, including all purchase options and regional prices |
+| `play_update_one_time_product` | Update localized listings, offer tags, tax and compliance settings and payment restrictions on a one-time product |
 | `play_delete_product` | Permanently delete a one-time product and all its purchase options (two confirmations, no offers allowed) |
 | `play_product_offers` | List offers for one buy or rent option on a one-time product |
 | `play_get_product_offer` | Inspect one offer by product, purchase option and offer ID |
@@ -514,7 +520,7 @@ decides what can write to it.
 | Resource | Holds | Written by |
 | --- | --- | --- |
 | `inappproducts` | Managed products (the original catalogue) | `play_update_product` |
-| `monetization.oneTimeProducts` | One-time products with purchase options and offers | `play_delete_product`, `play_set_product_prices`, `play_set_purchase_option_regions`, `play_set_purchase_option_state`, `play_delete_purchase_option`, `play_set_product_offer_state`, `play_cancel_product_offer`, `play_delete_product_offer` |
+| `monetization.oneTimeProducts` | One-time products with purchase options and offers | `play_update_one_time_product`, `play_delete_product`, `play_set_product_prices`, `play_set_purchase_option_regions`, `play_set_purchase_option_state`, `play_delete_purchase_option`, `play_set_product_offer_state`, `play_cancel_product_offer`, `play_delete_product_offer` |
 | `monetization.subscriptions` | Subscriptions, their base plans, and offers | `play_update_subscription`, `play_delete_subscription`, `play_set_base_plan_prices`, `play_set_base_plan_regions`, `play_migrate_base_plan_prices`, `play_set_base_plan_state`, `play_delete_base_plan`, `play_set_offer_state`, `play_delete_subscription_offer` |
 
 `play_products` reads the first two and tags every row with its source.
@@ -876,6 +882,64 @@ only to report that the API will not do it — worse than its absence, because a
 agent has to call it to find that out — so there isn't one.
 `rollout play subscriptions --show-archived` still surfaces subscriptions
 archived before Play withdrew the feature.
+
+### One-time product metadata
+
+Use `product update` for an existing one-time product. Use `product set`
+for legacy managed products. For the [CLI example](#everyday-commands),
+put only the changes in `changes.json`. This example retitles an existing
+US English listing, adds a French listing, removes Canadian French and
+replaces all product tags with one tag.
+
+```json
+{
+  "listings": [
+    {"languageCode": "en-US", "title": "Premium access"},
+    {"languageCode": "fr-FR", "title": "Accès Premium", "description": "Accès hors ligne"}
+  ],
+  "removeListings": ["fr-CA"],
+  "offerTags": [{"tag": "premium"}]
+}
+```
+
+Over MCP, pass the same object as `changes` to `play_update_one_time_product`.
+This request replaces the payment restriction list. Only US purchases
+will require a payment method registered in the same country.
+
+```json
+{
+  "product_id": "premium",
+  "changes": {"restrictedPaymentCountries": {"regionCodes": ["US"]}}
+}
+```
+
+- **Listings** merge by `languageCode`. New locales require both title
+  and description. List each locale once, either in `listings` or in
+  `removeListings`. Keep at least one valid listing.
+- **Tags and payment restrictions** replace their entire lists. Use
+  `"offerTags": []` or `"restrictedPaymentCountries": {"regionCodes": []}`
+  to clear them. The billing library also returns product tags on the
+  product's purchase options and offers. Review the full set before confirming.
+- **Tax and compliance** changes go under `taxAndComplianceSettings`.
+  Rollout merges `regionalTaxConfigs` and `regionalProductAgeRatingInfos`
+  by `regionCode`. Age ratings currently support only the US. Regional
+  tax fields include `taxTier`, `eligibleForStreamingServiceTaxRate` and
+  `streamingTaxType`. You can also set `productTaxCategoryCode` and
+  `isTokenizedDigitalAsset`. Omitted fields keep their values. An explicit
+  `false` changes the setting.
+
+Override the configured app with `--package` or `package_name`. Review the
+app, product, regions version and each change. Rollout stages the validated
+content and pins the product's regions version from Play. To use a revised
+file, preview again. Confirm once with `rollout confirm <token>` or call
+the same MCP tool with `{"confirm":"<token>"}`.
+
+Rollout rereads the product under the shared product lock. Changes to
+targeted values or the regions version require a new preview. Rollout
+preserves unrelated edits, purchase options and offers. Pause external
+edits during the final read and write. Rollout submits only changed fields
+directly to Play without automatic retries. Changes can take time to appear.
+If the result is uncertain, check Play before trying again.
 
 ### Purchase option regions
 

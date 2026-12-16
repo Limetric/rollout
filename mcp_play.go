@@ -130,6 +130,7 @@ func registerPlayTools(ctx context.Context, reg *toolRegistrar) error {
 		"Read one subscription by product ID, with its base plans, their regional availability, and every offer hanging off them.",
 		runSubscription)
 
+	addTool(reg, client, "update_one_time_product", "Preview changes to an existing one-time product's listings, inherited offer tags, tax and compliance settings or payment restrictions. Confirm with the staged token to submit directly to Play.", runUpdateOneTimeProduct)
 	addTool(reg, client, "update_product",
 		"Create or update a managed in-app product. The preview diffs prices region by region, including the ones a write would REMOVE: the API replaces the whole price map rather than merging it, so a region missing from the file loses its price. Previews first and returns a confirm token.",
 		runUpdateProduct)

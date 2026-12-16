@@ -140,7 +140,7 @@ func checkSubscriptionUpdateAudit(t *testing.T, c *Client, token string, success
 	}
 }
 
-func checkSubscriptionPatch(t *testing.T, req recordedRequest, path, version, mask, expected string) {
+func checkCataloguePatch(t *testing.T, req recordedRequest, path, version, mask, expected string) {
 	t.Helper()
 	wantURI := path + "?regionsVersion.version=" + url.QueryEscape(version) + "&updateMask=" + url.QueryEscape(mask)
 	if req.Method != "PATCH" || req.RequestURI != wantURI {
@@ -183,7 +183,7 @@ func TestUpdateSubscriptionPreservesLatestFields(t *testing.T) {
 	if !reflect.DeepEqual(api.calls(), append(append(reads, reads...), "PATCH "+pricedSubscriptionPath)) {
 		t.Fatal(api.calls())
 	}
-	checkSubscriptionPatch(t, api.seen()[4], pricedSubscriptionPath, "2026/01", "listings,restrictedPaymentCountries,taxAndComplianceSettings", `{
+	checkCataloguePatch(t, api.seen()[4], pricedSubscriptionPath, "2026/01", "listings,restrictedPaymentCountries,taxAndComplianceSettings", `{
  "packageName":"com.example.app","productId":"premium",
  "listings":[
  {"languageCode":"en-US","title":"Gold","description":"Edited separately","benefits":["Downloads","Music"],"future":12},
@@ -215,7 +215,7 @@ func TestUpdateSubscriptionLocaleRemoval(t *testing.T) {
 	if err != nil || !res.Applied || !reflect.DeepEqual(api.calls(), append(append(reads, reads...), "PATCH "+path)) {
 		t.Fatalf("confirm = %+v, error %v, requests %v", res, err, api.calls())
 	}
-	checkSubscriptionPatch(t, api.seen()[8], path, "2022/02", "listings", `{
+	checkCataloguePatch(t, api.seen()[8], path, "2022/02", "listings", `{
  "packageName":"com.other.app","productId":"premium",
  "listings":[{"languageCode":"en-US","title":"Premium","description":"Original","benefits":["Music","Video"],"future":12},
  {"languageCode":"de-DE","title":"Abo"}]}`)
@@ -357,7 +357,7 @@ func TestUpdateSubscriptionClearsAndCreatesListing(t *testing.T) {
 	if len(seen) != 5 {
 		t.Fatal(api.calls())
 	}
-	checkSubscriptionPatch(t, seen[4], pricedSubscriptionPath, "2026/01", "listings,restrictedPaymentCountries", `{
+	checkCataloguePatch(t, seen[4], pricedSubscriptionPath, "2026/01", "listings,restrictedPaymentCountries", `{
  "packageName":"com.example.app","productId":"premium",
  "listings":[{"languageCode":"en-US","title":"Premium","description":"","benefits":[],"future":12},
  {"languageCode":"fr-FR","title":"Abonnement"},{"languageCode":"de-DE","title":"Abo"},
