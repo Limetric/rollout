@@ -37,7 +37,7 @@ You (or the agent) apply it on purpose, or it expires.
 
 | Platform | Setup guide | Surface |
 | --- | --- | --- |
-| Google Play | [`docs/play.md`](docs/play.md) | 71 tools — tracks, releases, listings, in-app products and subscriptions, reviews, Android vitals, and the CSV report exports |
+| Google Play | [`docs/play.md`](docs/play.md) | 72 tools — tracks, releases, listings, in-app products and subscriptions, reviews, Android vitals, and the CSV report exports |
 
 The platform registry exists so a second store (App Store Connect is the
 obvious one) is a new file rather than an edit to the shared auth, config, and
@@ -181,6 +181,10 @@ Deleting a subscription also requires two confirmations, no remaining
 offers and no history of a published base plan.
 Cancelling a pre-order offer also requires
 two confirmations because Play cancels all associated pending orders.
+
+[Update a subscription](docs/play.md#subscription-metadata) to change
+localized listings, tax and compliance settings or payment restrictions
+while keeping base plans and offers intact.
 
 Use [purchase option regions](docs/play.md#purchase-option-regions) to
 set availability and prices for one buy or rent option.

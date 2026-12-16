@@ -14,6 +14,7 @@ Everything `rollout` does with Google Play, and what you need to set up first.
 - [Release semantics](#release-semantics)
 - [Monetization semantics](#monetization-semantics)
   - [Purchase option regions](#purchase-option-regions)
+  - [Subscription metadata](#subscription-metadata)
   - [Base plan regions](#base-plan-regions)
   - [Migrating legacy renewal prices](#migrating-legacy-renewal-prices)
 - [Guard rails](#guard-rails)
@@ -216,6 +217,10 @@ rollout play product delete --id premium
 rollout confirm <first-token>
 rollout confirm <second-token>
 
+# Update an existing subscription's listings and settings
+rollout play subscription update --id pro --from-file changes.json
+rollout confirm <token>
+
 # Change the monthly price in India and Germany
 rollout play subscription base-plan set-prices --id premium --base-plan monthly \
   --price IN:INR:199 --price DE:EUR:4.99
@@ -390,6 +395,7 @@ Monetization:
 | `play_delete_product_offer` | Permanently delete one draft offer from a buy or rent option (two confirmations) |
 | `play_subscriptions` | Subscriptions with their base plans and offers inlined |
 | `play_subscription` | One subscription in detail |
+| `play_update_subscription` | Update localized listings, tax and compliance settings and payment restrictions on one subscription |
 | `play_delete_subscription` | Delete a subscription that has never had a published base plan (two confirmations, no offers allowed) |
 | `play_update_product` | Create or update a managed product (previews per-region price deltas) |
 | `play_set_product_prices` | Preview and change regional prices for one buy or rent option on a one-time product |
@@ -509,7 +515,7 @@ decides what can write to it.
 | --- | --- | --- |
 | `inappproducts` | Managed products (the original catalogue) | `play_update_product` |
 | `monetization.oneTimeProducts` | One-time products with purchase options and offers | `play_delete_product`, `play_set_product_prices`, `play_set_purchase_option_regions`, `play_set_purchase_option_state`, `play_delete_purchase_option`, `play_set_product_offer_state`, `play_cancel_product_offer`, `play_delete_product_offer` |
-| `monetization.subscriptions` | Subscriptions, their base plans, and offers | `play_delete_subscription`, `play_set_base_plan_prices`, `play_set_base_plan_regions`, `play_migrate_base_plan_prices`, `play_set_base_plan_state`, `play_delete_base_plan`, `play_set_offer_state`, `play_delete_subscription_offer` |
+| `monetization.subscriptions` | Subscriptions, their base plans, and offers | `play_update_subscription`, `play_delete_subscription`, `play_set_base_plan_prices`, `play_set_base_plan_regions`, `play_migrate_base_plan_prices`, `play_set_base_plan_state`, `play_delete_base_plan`, `play_set_offer_state`, `play_delete_subscription_offer` |
 
 `play_products` reads the first two and tags every row with its source.
 Subscriptions are deliberately absent from it: Google's guidance is that
@@ -941,6 +947,80 @@ or version changed, preview again. Pause external edits during the final
 read and write. Rollout submits directly to Play without automatic retries.
 Changes can take time to appear. If the result is uncertain, check the
 product in Play before trying again.
+
+### Subscription metadata
+
+Use `subscription update` for one existing subscription. Base plans,
+offers, prices and states stay unchanged. For the [CLI example](#everyday-commands),
+put only the changes in `changes.json`. This example replaces the US English
+benefits, adds or updates a French title and removes a Canadian French listing.
+
+```json
+{
+  "listings": [
+    {"languageCode": "en-US", "benefits": ["Offline access", "Unlimited exports"]},
+    {"languageCode": "fr-FR", "title": "Accès Pro"}
+  ],
+  "removeListings": ["fr-CA"]
+}
+```
+
+Over MCP, pass the same object as `changes` to `play_update_subscription`.
+For example, this request replaces the entire payment restriction list.
+Purchases in the US and Canada will require payment methods registered in
+the buyer's country. Previously listed countries omitted here lose that restriction.
+
+```json
+{
+  "product_id": "pro",
+  "changes": {
+    "restrictedPaymentCountries": {"regionCodes": ["US", "CA"]}
+  }
+}
+```
+
+- **Listings** merge by `languageCode`. Include a title for each new locale.
+  Use `"description": ""` to clear a description. Supply the entire ordered
+  list of up to four benefits, or `"benefits": []` to clear it.
+- **Removals** require `removeListings`. List each locale once, either for
+  editing or removal. Rollout checks the app's default language in a
+  temporary Play edit and refuses to remove the default listing.
+  Rollout serializes read and write edits per app. It uses
+  `.rollout-edit-locks` under the OS account home directory across login
+  sessions. Changing `TMPDIR` or the config location does not move the locks.
+  If the default
+  is unavailable or read-only, or CI jobs use separate filesystems,
+  set `ROLLOUT_EDIT_LOCK_DIR` to the same absolute, writable,
+  private directory for all readers and writers (mode 0700 on Unix).
+  Use a shared filesystem that supports file locking. Opening a Play edit
+  can invalidate another edit for the same app and credentials. Before
+  previewing or confirming a removal, wait for releases and other edits
+  from external clients or separate edit lock directories to finish.
+- **Tax and compliance** changes go under `taxAndComplianceSettings`.
+  Rollout merges `taxRateInfoByRegionCode` by country key and
+  `regionalProductAgeRatingInfos` by `regionCode` (currently US only).
+  Regional tax fields include `taxTier`, `eligibleForStreamingServiceTaxRate`
+  and `streamingTaxType`. Set the US `streamingTaxType` to
+  `STREAMING_TAX_TYPE_UNSPECIFIED` to stop collecting telecommunications
+  tax. Omitting the field preserves the current category. You can also set `eeaWithdrawalRightType`,
+  `productTaxCategoryCode` and `isTokenizedDigitalAsset`. Omitted fields
+  keep their values. An explicit `false` changes the setting.
+- **Payment restrictions** can be cleared with
+  `"restrictedPaymentCountries": {"regionCodes": []}`.
+
+Override the configured app with `--package` or `package_name`. Rollout
+resolves the current regions version. For older catalogues, specify
+`--regions-version YYYY/MM` or `regions_version`.
+
+Review the app, subscription, regions version, removals and full replacement
+lists before confirming once with `rollout confirm <token>` or the same MCP
+tool with `{"confirm":"<token>"}`. The token stores the validated changes.
+Preview again to use a revised file. Rollout rereads the subscription under
+the shared subscription lock, preserves unrelated edits and requires a fresh
+preview if targeted values or the applicable regions version changed.
+Pause external edits during the final read and write. Rollout sends the
+changed fields directly to Play without automatic retries. Changes can take
+time to appear. If the result is uncertain, check Play before trying again.
 
 ### Base plan regions
 
