@@ -186,9 +186,10 @@ func catalogueDocument(pkg, productID string, raw []byte) (map[string]any, error
 }
 
 type cataloguePatch struct {
-	body  map[string]any
-	mask  []string
-	lines []string
+	merged map[string]any // full document after merging, never sent to Play
+	body   map[string]any
+	mask   []string
+	lines  []string
 }
 
 func (d *catalogueDiff) patch(doc map[string]any, changes any, remove []string, before map[string]string, confirm bool) (*cataloguePatch, error) {
@@ -199,7 +200,7 @@ func (d *catalogueDiff) patch(doc map[string]any, changes any, remove []string, 
 	if len(remove) > 0 && fields["listings"] == nil {
 		fields["listings"] = []any{}
 	}
-	patch := &cataloguePatch{body: map[string]any{"packageName": doc["packageName"], "productId": doc["productId"]}}
+	patch := &cataloguePatch{merged: doc, body: map[string]any{"packageName": doc["packageName"], "productId": doc["productId"]}}
 	for _, field := range slices.Sorted(maps.Keys(fields)) {
 		n := len(d.lines)
 		if field == "listings" {
@@ -291,16 +292,71 @@ func normalizeTaxRate(row map[string]any) {
 	}
 }
 
+// Check presence before normalization turns explicit empty sets into
+// absent fields. A partial response must provide the actual list.
+func explicitCatalogueField(doc map[string]any, field string) bool {
+	switch field {
+	case "restrictedPaymentCountries":
+		restrictions, _ := doc[field].(map[string]any)
+		_, ok := restrictions["regionCodes"].([]any)
+		return ok
+	case "offerTags":
+		_, ok := doc[field].([]any)
+		return ok
+	default:
+		return doc[field] != nil
+	}
+}
+
+// Play can omit cleared sets in a full resource. Require the complete
+// listing inventory and, for one-time products, the purchase options and
+// version. A version or unrelated field alone cannot prove a clear.
+func (patch *cataloguePatch) completeResponse(got map[string]any, tool string) bool {
+	product := tool == "update_one_time_product"
+	for field, key := range map[string]string{"listings": "languageCode", "purchaseOptions": "purchaseOptionId"} {
+		if field == "purchaseOptions" && !product {
+			continue
+		}
+		_, want, err := indexCatalogueRows(patch.merged[field], key)
+		if err != nil || len(want) == 0 {
+			return false
+		}
+		_, actual, err := indexCatalogueRows(got[field], key)
+		if err != nil || len(actual) != len(want) {
+			return false
+		}
+		for id := range want {
+			row := actual[id]
+			if row == nil {
+				return false
+			}
+			if field == "listings" {
+				title, _ := row["title"].(string)
+				description, _ := row["description"].(string)
+				if title == "" || (product && description == "") {
+					return false
+				}
+			} else if _, _, err := optionKindAndLegacy(row); err != nil {
+				return false
+			}
+		}
+	}
+	return !product || got["regionsVersion"] != nil
+}
+
 func (patch *cataloguePatch) submit(ctx context.Context, c *Client, p *PendingMutation, path, productID, version string) (*applyOutcome, error) {
 	raw, err := c.patchRegionalCollection(ctx, path, strings.Join(patch.mask, ","), version, patch.body)
 	if err != nil {
 		return nil, fmt.Errorf("update %s — check the outcome and permissions in Play Console before retrying: %w", path, err)
 	}
 	got, err := catalogueDocument(p.PackageName, productID, raw)
-	// Empty sets can disappear from a full Play response. An identity-only
-	// response is insufficient evidence that a requested clear succeeded.
-	if err == nil && len(got) == 2 {
-		return nil, fmt.Errorf("incomplete response for %s — check Play Console before retrying", path)
+	if err != nil {
+		return nil, fmt.Errorf("cannot verify update for %s — check Play Console: %w", path, err)
+	}
+	for _, field := range patch.mask {
+		if !explicitCatalogueField(got, field) && !patch.completeResponse(got, p.Tool) {
+			return nil, fmt.Errorf("cannot verify %s in incomplete response for %s — check Play Console before retrying", field, path)
+		}
 	}
 	if v, exists := got["regionsVersion"]; exists {
 		m, _ := v.(map[string]any)
@@ -308,7 +364,7 @@ func (patch *cataloguePatch) submit(ctx context.Context, c *Client, p *PendingMu
 			return nil, fmt.Errorf("cannot verify regions version on %s — check Play Console", path)
 		}
 	}
-	if err != nil || normalizeCatalogueFields(got) != nil || normalizeCatalogueFields(patch.body) != nil {
+	if normalizeCatalogueFields(got) != nil || normalizeCatalogueFields(patch.body) != nil {
 		return nil, fmt.Errorf("cannot verify update for %s — check Play Console", path)
 	}
 	for _, field := range patch.mask {

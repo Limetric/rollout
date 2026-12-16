@@ -166,6 +166,8 @@ func TestUpdateOneTimeProductClearsTagsAndReplacesLocale(t *testing.T) {
 	// Play may omit cleared tags and reorder localized listings.
 	api := oneTimeProductUpdateFake{pkg: pkg, patchBody: `{
  "packageName":"com.other.app","productId":"premium",
+ "regionsVersion":{"version":"2026/01"},
+ "purchaseOptions":[{"purchaseOptionId":"buy-now","state":"ACTIVE","buyOption":{},"offerTags":[{"tag":"child"}]}],
  "listings":[{"languageCode":"it-IT","title":"Acquisto","description":"Accesso completo"},
  {"languageCode":"en-US","title":"Premium","description":"Original","future":12}]}`}.server(t)
 	c := newTestClient(t, api)
