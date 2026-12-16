@@ -312,3 +312,40 @@ func TestCreateProductRejectsInvalidTargetsLocally(t *testing.T) {
 		}
 	}
 }
+
+func TestCreateProductLegacyDefault(t *testing.T) {
+	const buy = `{"purchaseOptionId":"permanent","buyOption":{"multiQuantityEnabled":false},"regionalPricingAndAvailabilityConfigs":[{"regionCode":"DE","availability":"AVAILABLE","price":{"currencyCode":"EUR","units":"4","nanos":490000000}}]}`
+	withLegacy := func(option, flag string) string {
+		if flag == "" {
+			return option
+		}
+		return strings.Replace(option, `"buyOption":{`, `"buyOption":{"legacyCompatible":`+flag+",", 1)
+	}
+	other := strings.Replace(buy, "permanent", "second", 1)
+	product := func(options string) string { return "{" + newProductListings + `,"purchaseOptions":[` + options + "]}" }
+	for _, tc := range []struct{ name, input, returned, detail string }{
+		{"documented default", buy, withLegacy(buy, "true"), "permanent DRAFT (legacyCompatible=true)"},
+		{"rental first", newProductRent + "," + buy, withLegacy(buy, "true") + "," + newProductRent, "permanent DRAFT (legacyCompatible=true)"},
+		{"explicit false", withLegacy(buy, "false"), withLegacy(buy, "true"), ""},
+		{"explicit true", withLegacy(buy, "true"), buy, ""},
+		{"false omitted", withLegacy(buy, "false"), buy, "permanent DRAFT (legacyCompatible=false)"},
+		{"wrong option", buy + "," + other, buy + "," + withLegacy(other, "true"), ""},
+		{"two legacy options", buy + "," + withLegacy(other, "true"), withLegacy(buy, "true") + "," + withLegacy(other, "true"), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			isolateState(t)
+			api := createProductFake{patchBody: createdProductResponse(product(tc.returned))}.server(t)
+			c := newTestClient(t, api)
+			preview := stageNewProduct(t, c, api, newProductArgs(t, product(tc.input)))
+			if tc.name == "documented default" && !strings.Contains(preview.Preview, "legacyCompatible=true") {
+				t.Fatal(preview.Preview)
+			}
+			res, err := runConfirm(t.Context(), c, preview.ConfirmToken)
+			success := tc.detail != ""
+			if (err == nil) != success || res.Applied != success || !strings.Contains(res.Detail, tc.detail) {
+				t.Fatalf("confirmation = %+v, error %v", res, err)
+			}
+			checkPurchaseOptionAudit(t, c, preview.ConfirmToken, "create_product", success)
+		})
+	}
+}

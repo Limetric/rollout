@@ -96,6 +96,24 @@ func (i *createProductIntent) check(ctx context.Context, c *Client, pkg string, 
 	return nil
 }
 
+// Play defaults the first buy option to backwards compatible. An explicit
+// selection anywhere in the request takes precedence over that default.
+func (p createProductInput) defaultLegacyOption() string {
+	first := ""
+	for _, o := range p.Options {
+		if o.Buy == nil {
+			continue
+		}
+		if o.Buy.LegacyCompatible != nil && (first == "" || *o.Buy.LegacyCompatible) {
+			return ""
+		}
+		if first == "" {
+			first = o.ID
+		}
+	}
+	return first
+}
+
 func runCreateProduct(ctx context.Context, c *Client, a CreateProductArgs) (WriteResult, error) {
 	const tool = "create_product"
 	if a.Confirm != "" {
@@ -123,6 +141,9 @@ func runCreateProduct(ctx context.Context, c *Client, a CreateProductArgs) (Writ
 		return WriteResult{}, toolError(tool, fmt.Errorf("preview %s: %w", i.path(pkg), err))
 	}
 	summary := fmt.Sprintf("Create %s (regions version %s). All purchase options start in DRAFT without activation.\n%s\nPause external edits. Play uses an upsert and can overwrite a product created by another editor between the final check and submission.", i.path(pkg), i.Version, jsonRow(i.Product))
+	if id := i.Product.defaultLegacyOption(); id != "" {
+		summary += fmt.Sprintf("\nPlay defaults the first buy option (%s) to legacyCompatible=true for older billing clients.", id)
+	}
 	return previewPlayWrite(stagePlayWriteRequest{Tool: tool, Dispatch: dispatchCreateProduct, PackageName: pkg, Payload: i, Summary: summary})
 }
 
@@ -174,16 +195,26 @@ func (i createProductIntent) verify(pkg string, want map[string]any, raw []byte)
 	if len(options) != len(expected) {
 		return nil, fmt.Errorf("unexpected purchase option count")
 	}
+	defaultLegacy := i.Product.defaultLegacyOption()
 	var states []string
 	for _, item := range expected {
 		opt := item.(map[string]any)
 		id := opt["purchaseOptionId"].(string)
 		row := options[id]
 		opt["state"] = "DRAFT"
+		state := fmt.Sprintf("%s %s", id, row["state"])
+		if buy, ok := opt["buyOption"].(map[string]any); ok {
+			actual, _ := row["buyOption"].(map[string]any)
+			legacy := actual["legacyCompatible"] == true
+			if id == defaultLegacy && legacy {
+				buy["legacyCompatible"] = true
+			}
+			state += fmt.Sprintf(" (legacyCompatible=%t)", legacy)
+		}
 		if row == nil || !normalizeOptionResponse(opt) || !normalizeOptionResponse(row) || !reflect.DeepEqual(opt, row) {
 			return nil, fmt.Errorf("unexpected terms or state for purchase option %s", id)
 		}
-		states = append(states, fmt.Sprintf("%s %s", id, row["state"]))
+		states = append(states, state)
 	}
 	for _, doc := range []map[string]any{want, got} {
 		if err := normalizeCatalogueFields(doc); err != nil {
