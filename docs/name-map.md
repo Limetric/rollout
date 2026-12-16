@@ -102,6 +102,8 @@ it shares a handler with (`Annotations: mcpTool("halt_release")`), and
 | `rollout play subscription update` | `play_update_subscription` |
 | `rollout play subscription delete` | `play_delete_subscription` |
 | `rollout play subscription base-plan set-prices` | `play_set_base_plan_prices` |
+| `rollout play subscription base-plan create` | `play_create_base_plan` |
+| `rollout play subscription base-plan update` | `play_update_base_plan` |
 | `rollout play subscription base-plan set-regions` | `play_set_base_plan_regions` |
 | `rollout play subscription base-plan migrate-prices` | `play_migrate_base_plan_prices` |
 | `rollout play subscription base-plan set-state` | `play_set_base_plan_state` |

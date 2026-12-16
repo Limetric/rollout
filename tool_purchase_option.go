@@ -292,15 +292,6 @@ func normalizeOptionResponse(opt map[string]any) bool {
 			delete(opt, "offerTags")
 		}
 	}
-	normalizePrice := func(v any) {
-		price, _ := v.(map[string]any)
-		if price["nanos"] == json.Number("0") {
-			delete(price, "nanos")
-		}
-		if price["units"] == "0" {
-			delete(price, "units")
-		}
-	}
 	if rows, ok := opt[optionRegionsField].([]any); ok {
 		_, index, err := indexCatalogueRows(rows, "regionCode")
 		if err != nil {
@@ -351,4 +342,14 @@ func newPurchaseOptionCmd(create bool) *cobra.Command {
 	cmd.Flags().StringVar(&file, "from-file", "", "JSON object with purchase option settings")
 	addConfirmFlag(cmd, &a.Confirm)
 	return cmd
+}
+
+func normalizePrice(v any) {
+	price, _ := v.(map[string]any)
+	if price["nanos"] == json.Number("0") {
+		delete(price, "nanos")
+	}
+	if price["units"] == "0" {
+		delete(price, "units")
+	}
 }

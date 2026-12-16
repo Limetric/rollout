@@ -37,7 +37,7 @@ You (or the agent) apply it on purpose, or it expires.
 
 | Platform | Setup guide | Surface |
 | --- | --- | --- |
-| Google Play | [`docs/play.md`](docs/play.md) | 76 tools — tracks, releases, listings, in-app products and subscriptions, reviews, Android vitals, and the CSV report exports |
+| Google Play | [`docs/play.md`](docs/play.md) | 78 tools — tracks, releases, listings, in-app products and subscriptions, reviews, Android vitals, and the CSV report exports |
 
 The platform registry exists so a second store (App Store Connect is the
 obvious one) is a new file rather than an edit to the shared auth, config, and
@@ -195,6 +195,9 @@ product tags also reach purchase options and offers in the billing library.
 to configure buy or rental terms. New options require separate activation.
 Use [purchase option regions](docs/play.md#purchase-option-regions) to
 set availability and prices for one buy or rent option.
+[Create or update a base plan](docs/play.md#creating-and-updating-base-plans)
+to configure auto-renewing, prepaid or installment terms on an existing
+subscription. Activate new plans separately.
 Use [base plan regions](docs/play.md#base-plan-regions) to control new
 signups and set prices for current and future markets.
 Changing a base plan's catalogue prices leaves existing subscribers on
