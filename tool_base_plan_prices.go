@@ -84,11 +84,15 @@ func (c *Client) currentRegionsVersion(ctx context.Context, pkg string) (string,
 		} `json:"regionVersion"`
 	}
 	body := map[string]regionalMoney{"price": {Currency: "USD", Units: 1}}
-	if err := c.do(ctx, http.MethodPost, "applications/"+pkg+"/pricing:convertRegionPrices", nil, body, &quote); err != nil {
-		return "", fmt.Errorf("look up Play regions version (or pass --regions-version YYYY/MM): %w", err)
+	data, err := c.fetch(ctx, c.cfg.BaseURL+"/"+publisherAPIPath+"/applications/"+pkg+"/pricing:convertRegionPrices", http.MethodPost, nil, body, fetchOptions{client: c.http, policy: retryNever, accept: "application/json", requireOK: true})
+	if err != nil {
+		return "", fmt.Errorf("look up Play regions version: %w", err)
+	}
+	if err := json.Unmarshal(data, &quote); err != nil {
+		return "", fmt.Errorf("decode Play regions version: %w", err)
 	}
 	if !regionsVersionPattern.MatchString(quote.RegionVersion.Version) {
-		return "", fmt.Errorf("no usable regions version returned by Play — pass --regions-version YYYY/MM")
+		return "", fmt.Errorf("no usable regions version returned by Play — check Play Console and try a fresh preview")
 	}
 	return quote.RegionVersion.Version, nil
 }
