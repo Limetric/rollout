@@ -37,7 +37,7 @@ You (or the agent) apply it on purpose, or it expires.
 
 | Platform | Setup guide | Surface |
 | --- | --- | --- |
-| Google Play | [`docs/play.md`](docs/play.md) | 69 tools — tracks, releases, listings, in-app products and subscriptions, reviews, Android vitals, and the CSV report exports |
+| Google Play | [`docs/play.md`](docs/play.md) | 70 tools — tracks, releases, listings, in-app products and subscriptions, reviews, Android vitals, and the CSV report exports |
 
 The platform registry exists so a second store (App Store Connect is the
 obvious one) is a new file rather than an edit to the shared auth, config, and
@@ -182,6 +182,8 @@ offers and no history of a published base plan.
 Cancelling a pre-order offer also requires
 two confirmations because Play cancels all associated pending orders.
 
+Use [base plan regions](docs/play.md#base-plan-regions) to control new
+signups and set prices for current and future markets.
 Changing a base plan's catalogue prices leaves existing subscribers on
 their legacy prices. [Migrating legacy renewal prices](docs/play.md#migrating-legacy-renewal-prices)
 requires two confirmations and triggers subscriber notifications from Play.
