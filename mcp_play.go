@@ -134,6 +134,10 @@ func registerPlayTools(ctx context.Context, reg *toolRegistrar) error {
 		"Create or update a managed in-app product. The preview diffs prices region by region, including the ones a write would REMOVE: the API replaces the whole price map rather than merging it, so a region missing from the file loses its price. Previews first and returns a confirm token.",
 		runUpdateProduct)
 
+	addTool(reg, client, "set_purchase_option_regions",
+		"Update regional availability, prices and future market defaults for a buy or rent purchase option. Preview first, then confirm. Leaves the global option state unchanged.",
+		runSetPurchaseOptionRegions)
+
 	addTool(reg, client, "set_product_prices",
 		"Preview regional prices for one existing buy or rent option of a one-time product. Confirmation rechecks prices and submits directly to Play. Propagation can take a few hours.",
 		runSetProductPrices)
