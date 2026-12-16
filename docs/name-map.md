@@ -82,6 +82,7 @@ it shares a handler with (`Annotations: mcpTool("halt_release")`), and
 | `rollout play products` | `play_products` |
 | `rollout play convert-region-prices` | `play_convert_region_prices` |
 | `rollout play product get` | `play_get_product` |
+| `rollout play product create` | `play_create_product` |
 | `rollout play product update` | `play_update_one_time_product` |
 | `rollout play product delete` | `play_delete_product` |
 | `rollout play product offers` | `play_product_offers` |
