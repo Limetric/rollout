@@ -324,7 +324,9 @@ func TestCreateProductLegacyDefault(t *testing.T) {
 	other := strings.Replace(buy, "permanent", "second", 1)
 	product := func(options string) string { return "{" + newProductListings + `,"purchaseOptions":[` + options + "]}" }
 	for _, tc := range []struct{ name, input, returned, detail string }{
-		{"documented default", buy, withLegacy(buy, "true"), "permanent DRAFT (legacyCompatible=true)"},
+		{"unset returned false", buy, withLegacy(buy, "false"), "permanent DRAFT (legacyCompatible=false)"},
+		{"unset omitted", buy, buy, "permanent DRAFT (legacyCompatible=false)"},
+		{"unset returned true", buy, withLegacy(buy, "true"), "permanent DRAFT (legacyCompatible=true)"},
 		{"rental first", newProductRent + "," + buy, withLegacy(buy, "true") + "," + newProductRent, "permanent DRAFT (legacyCompatible=true)"},
 		{"explicit false", withLegacy(buy, "false"), withLegacy(buy, "true"), ""},
 		{"explicit true", withLegacy(buy, "true"), buy, ""},
@@ -337,10 +339,13 @@ func TestCreateProductLegacyDefault(t *testing.T) {
 			api := createProductFake{patchBody: createdProductResponse(product(tc.returned))}.server(t)
 			c := newTestClient(t, api)
 			preview := stageNewProduct(t, c, api, newProductArgs(t, product(tc.input)))
-			if tc.name == "documented default" && !strings.Contains(preview.Preview, "legacyCompatible=true") {
+			if strings.HasPrefix(tc.name, "unset") && (!strings.Contains(preview.Preview, "legacyCompatible is unset for the first buy option (permanent)") || !strings.Contains(preview.Preview, "Set legacyCompatible=true explicitly")) {
 				t.Fatal(preview.Preview)
 			}
 			res, err := runConfirm(t.Context(), c, preview.ConfirmToken)
+			if strings.HasPrefix(tc.name, "unset") && strings.Contains(api.seen()[4].Body, "legacyCompatible") {
+				t.Fatal("PATCH supplied an omitted legacy flag")
+			}
 			success := tc.detail != ""
 			if (err == nil) != success || res.Applied != success || !strings.Contains(res.Detail, tc.detail) {
 				t.Fatalf("confirmation = %+v, error %v", res, err)

@@ -96,8 +96,8 @@ func (i *createProductIntent) check(ctx context.Context, c *Client, pkg string, 
 	return nil
 }
 
-// Play defaults the first buy option to backwards compatible. An explicit
-// selection anywhere in the request takes precedence over that default.
+// Only the first buy option can receive Play's implicit legacy flag, and
+// only if the caller hasn't set it there or selected another buy option.
 func (p createProductInput) defaultLegacyOption() string {
 	first := ""
 	for _, o := range p.Options {
@@ -142,7 +142,7 @@ func runCreateProduct(ctx context.Context, c *Client, a CreateProductArgs) (Writ
 	}
 	summary := fmt.Sprintf("Create %s (regions version %s). All purchase options start in DRAFT without activation.\n%s\nPause external edits. Play uses an upsert and can overwrite a product created by another editor between the final check and submission.", i.path(pkg), i.Version, jsonRow(i.Product))
 	if id := i.Product.defaultLegacyOption(); id != "" {
-		summary += fmt.Sprintf("\nPlay defaults the first buy option (%s) to legacyCompatible=true for older billing clients.", id)
+		summary += fmt.Sprintf("\nlegacyCompatible is unset for the first buy option (%s). Set legacyCompatible=true explicitly if older billing clients need access.", id)
 	}
 	return previewPlayWrite(stagePlayWriteRequest{Tool: tool, Dispatch: dispatchCreateProduct, PackageName: pkg, Payload: i, Summary: summary})
 }

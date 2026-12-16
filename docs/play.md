@@ -947,8 +947,8 @@ configured app with `--package` or `package_name`.
   Each needs a unique ID of up to 63 lowercase letters, digits or hyphens
   starting with a letter or digit. Choose exactly one of `buyOption` or
   `rentOption`. Only one buy option can be `legacyCompatible`.
-  [Play defaults the first buy option to backward compatible](https://developer.android.com/google/play/billing/one-time-product-multi-purchase-options-offers).
-  Set the flag explicitly to control access for older billing clients.
+  Rollout leaves an omitted flag unset. If [older billing clients](https://developer.android.com/google/play/billing/one-time-product-multi-purchase-options-offers)
+  need access, set `"legacyCompatible": true` explicitly inside `buyOption`.
   Confirmation reports the effective setting for each buy option.
 - Give each option explicit availability and positive local prices for
   its initial markets. To cover future markets, include `newRegionsConfig`
