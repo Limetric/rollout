@@ -239,6 +239,10 @@ rollout play product delete --id premium
 rollout confirm <first-token>
 rollout confirm <second-token>
 
+# Create a subscription with an initial draft plan
+rollout play subscription create --id pro --from-file subscription.json
+rollout confirm <token>
+
 # Update an existing subscription's listings and settings
 rollout play subscription update --id pro --from-file changes.json
 rollout confirm <token>
@@ -429,6 +433,7 @@ Monetization:
 | `play_delete_product_offer` | Permanently delete one draft offer from a buy or rent option (two confirmations) |
 | `play_subscriptions` | Subscriptions with their base plans and offers inlined |
 | `play_subscription` | One subscription in detail |
+| `play_create_subscription` | Create one subscription with optional draft base plans |
 | `play_update_subscription` | Update localized listings, tax and compliance settings and payment restrictions on one subscription |
 | `play_delete_subscription` | Delete a subscription that has never had a published base plan (two confirmations, no offers allowed) |
 | `play_update_product` | Create or update a managed product (previews per-region price deltas) |
@@ -553,7 +558,7 @@ decides what can write to it.
 | --- | --- | --- |
 | `inappproducts` | Managed products (the original catalogue) | `play_update_product` |
 | `monetization.oneTimeProducts` | One-time products with purchase options and offers | `play_create_product`, `play_update_one_time_product`, `play_delete_product`, `play_set_product_prices`, `play_create_purchase_option`, `play_update_purchase_option`, `play_set_purchase_option_regions`, `play_set_purchase_option_state`, `play_delete_purchase_option`, `play_set_product_offer_state`, `play_cancel_product_offer`, `play_delete_product_offer` |
-| `monetization.subscriptions` | Subscriptions, their base plans, and offers | `play_update_subscription`, `play_delete_subscription`, `play_set_base_plan_prices`, `play_create_base_plan`, `play_update_base_plan`, `play_set_base_plan_regions`, `play_migrate_base_plan_prices`, `play_set_base_plan_state`, `play_delete_base_plan`, `play_set_offer_state`, `play_delete_subscription_offer` |
+| `monetization.subscriptions` | Subscriptions, their base plans, and offers | `play_create_subscription`, `play_update_subscription`, `play_delete_subscription`, `play_set_base_plan_prices`, `play_create_base_plan`, `play_update_base_plan`, `play_set_base_plan_regions`, `play_migrate_base_plan_prices`, `play_set_base_plan_state`, `play_delete_base_plan`, `play_set_offer_state`, `play_delete_subscription_offer` |
 
 `play_products` reads the first two and tags every row with its source.
 Subscriptions are deliberately absent from it: Google's guidance is that
@@ -1203,6 +1208,70 @@ or version changed, preview again. Pause external edits during the final
 read and write. Rollout submits directly to Play without automatic retries.
 Changes can take time to appear. If the result is uncertain, check the
 product in Play before trying again.
+
+### Creating a subscription
+
+Use an unused product ID. Rollout checks that the subscription is missing
+at preview and confirmation. A permission error or an ambiguous response
+blocks creation. Use [subscription update](#subscription-metadata) for an
+existing ID.
+
+**Wait for other Play edits before previewing or confirming.** Rollout
+opens a temporary edit to check the app's default language. This can
+invalidate a release edit for the same app and credentials. See the
+[shared edit lock instructions](#subscription-metadata) for CI.
+
+This example calls `play_create_subscription` for an app whose default
+language is US English. For the [CLI example](#everyday-commands), save
+only the inner `subscription` object as `subscription.json`. To override
+the configured app, use `--package` or the top-level `package_name`.
+
+```json
+{
+  "product_id": "pro",
+  "subscription": {
+    "listings": [
+      {"languageCode": "en-US", "title": "Pro", "benefits": ["Offline access"]}
+    ],
+    "basePlans": [
+      {
+        "basePlanId": "monthly",
+        "autoRenewingBasePlanType": {"billingPeriodDuration": "P1M"},
+        "regionalConfigs": [
+          {
+            "regionCode": "DE",
+            "newSubscriberAvailability": true,
+            "price": {"currencyCode": "EUR", "units": "4", "nanos": 990000000}
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+Include a title for each unique language, including the app default.
+Optional [metadata](#subscription-metadata) includes descriptions,
+benefits, `taxAndComplianceSettings` and `restrictedPaymentCountries`.
+Omit `basePlans` to start without plans. Otherwise give each plan a
+unique ID and follow the [base plan rules](#creating-and-updating-base-plans)
+for auto-renewing, prepaid or installment terms. All plans start in
+`DRAFT`. Configure transition targets, offers, legacy offer references
+and activation separately.
+
+Review the app, subscription ID, metadata, regions version and every
+regional price and availability setting. For older catalogues use
+`--regions-version YYYY/MM` or `regions_version`. Even with an override,
+Rollout requests a USD 1 quote to verify plan currencies. It keeps the
+prices you supplied.
+
+Confirm once with `rollout confirm <token>` or the same MCP tool with
+`{"confirm":"<token>"}`. The token stores the validated content. Preview
+again after editing the file. Rollout repeats the checks under the
+subscription lock. Pause external edits during the final checks and
+submission. Rollout submits directly to Play without automatic retries.
+Changes can take time to appear. Check Play before retrying if the result
+is uncertain.
 
 ### Subscription metadata
 

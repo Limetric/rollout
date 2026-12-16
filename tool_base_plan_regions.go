@@ -163,12 +163,16 @@ func (i planRegionsIntent) validate(pkg string) error {
 	if i.Override != "" && !regionsVersionPattern.MatchString(i.Override) {
 		return fmt.Errorf("use YYYY/MM for regions_version")
 	}
-	if (len(i.Changes.Regions) == 0 && i.Changes.Defaults == nil) || (i.Changes.Regions != nil && len(i.Changes.Regions) == 0) {
+	return i.Changes.validate()
+}
+
+func (c planRegionChanges) validate() error {
+	if (len(c.Regions) == 0 && c.Defaults == nil) || (c.Regions != nil && len(c.Regions) == 0) {
 		return fmt.Errorf("provide nonempty regionalConfigs or otherRegionsConfig — omit unchanged collections")
 	}
 	seen := map[string]bool{}
 	prices := false
-	for _, r := range i.Changes.Regions {
+	for _, r := range c.Regions {
 		if !priceRegionPattern.MatchString(r.Code) || seen[r.Code] || (r.Available == nil && r.Price == nil) {
 			return fmt.Errorf("use a unique uppercase regionCode and include availability or price for %q", r.Code)
 		}
@@ -178,7 +182,7 @@ func (i planRegionsIntent) validate(pkg string) error {
 		}
 		prices = prices || r.Price != nil
 	}
-	if d := i.Changes.Defaults; d != nil {
+	if d := c.Defaults; d != nil {
 		if d.Available == nil && d.USD == nil && d.EUR == nil {
 			return fmt.Errorf("otherRegionsConfig requires availability or prices")
 		}
