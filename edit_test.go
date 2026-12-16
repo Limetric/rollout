@@ -261,12 +261,19 @@ func TestListingRemovalWaitsForReleaseEdit(t *testing.T) {
 	isolateState(t)
 	releaseAPI := newFakePlayAPI(t, editHandler{}.handler())
 	release := newTestClient(t, releaseAPI)
-	t.Setenv("ROLLOUT_EDIT_LOCK_DIR", filepath.Join(t.TempDir(), "edit-locks"))
+	t.Setenv("ROLLOUT_EDIT_LOCK_DIR", "")
+	scratch, otherScratch := t.TempDir(), t.TempDir()
+	for _, key := range []string{"TMPDIR", "TEMP", "TMP"} {
+		t.Setenv(key, scratch)
+	}
 	api := subscriptionUpdateFake{}.server(t)
 	reader := newTestClient(t, api)
 	args := subscriptionUpdateArgs(t, `{"removeListings":["fr-FR"]}`)
 	args.RegionsVersion = "2026/01"
 	_, err := release.withEdit(t.Context(), "com.example.app", true, commitOptions{}, func(*editSession) error {
+		for _, key := range []string{"TMPDIR", "TEMP", "TMP"} {
+			t.Setenv(key, otherScratch)
+		}
 		_, err := release.withEdit(t.Context(), "com.other.app", false, commitOptions{}, func(*editSession) error { return nil })
 		if err != nil {
 			return err

@@ -28,3 +28,22 @@ func TestPlayEditLockRejectsUnsafeDirectories(t *testing.T) {
 		}
 	}
 }
+
+func TestPlayEditLockChecksParentBeforeUse(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Chmod(root, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := checkedLockParent(root); err != nil || got != root {
+		t.Fatalf("trusted parent = %q, %v", got, err)
+	}
+	if err := os.Chmod(root, 0777); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := checkedLockParent(root); err == nil {
+		t.Fatal("accepted a shared writable parent")
+	}
+	if _, err := checkedLockParent(filepath.Join(root, "missing")); !os.IsNotExist(err) {
+		t.Fatalf("missing parent: %v", err)
+	}
+}

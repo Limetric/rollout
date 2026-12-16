@@ -4,6 +4,6 @@ package main
 
 import "os"
 
-// On Windows the user's temp directory inherits account-specific ACLs.
+// On Windows the user's profile directory inherits account-specific ACLs.
 // Unix mode bits cannot describe those permissions.
-func privateLockDir(os.FileInfo) bool { return true }
+func trustedLockDir(os.FileInfo, os.FileMode) bool { return true }

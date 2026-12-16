@@ -5,7 +5,9 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"os"
+	"os/user"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"github.com/gofrs/flock"
@@ -50,7 +52,11 @@ func acquirePlayLock(ctx context.Context, resource, pkg, product string) (*flock
 func editLockDir() (string, error) {
 	dir := os.Getenv("ROLLOUT_EDIT_LOCK_DIR")
 	if dir == "" {
-		dir = filepath.Join(os.TempDir(), fmt.Sprintf("rollout-edits-%d", os.Geteuid()))
+		parent, err := editLockParent()
+		if err != nil {
+			return "", fmt.Errorf("set ROLLOUT_EDIT_LOCK_DIR to a writable private directory: %w", err)
+		}
+		dir = filepath.Join(parent, ".rollout-edit-locks")
 	}
 	if !filepath.IsAbs(dir) {
 		return "", fmt.Errorf("set ROLLOUT_EDIT_LOCK_DIR to an absolute path")
@@ -62,8 +68,38 @@ func editLockDir() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !info.IsDir() || !privateLockDir(info) {
+	if !info.IsDir() || !trustedLockDir(info, 0077) {
 		return "", fmt.Errorf("set ROLLOUT_EDIT_LOCK_DIR to a private directory owned by the current user, check %q", dir)
+	}
+	return dir, nil
+}
+
+// Use the OS account, independent of process-specific temp and config
+// settings. Never create a missing parent or switch paths on a lock error.
+func editLockParent() (string, error) {
+	if runtime.GOOS == "linux" {
+		dir := fmt.Sprintf("/run/user/%d", os.Geteuid())
+		if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+			return checkedLockParent(dir)
+		}
+	}
+	account, err := user.Current()
+	if err != nil {
+		return "", err
+	}
+	return checkedLockParent(account.HomeDir)
+}
+
+func checkedLockParent(dir string) (string, error) {
+	if !filepath.IsAbs(dir) {
+		return "", fmt.Errorf("missing absolute account directory")
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() || !trustedLockDir(info, 0022) {
+		return "", fmt.Errorf("unsafe edit lock parent %q", dir)
 	}
 	return dir, nil
 }
