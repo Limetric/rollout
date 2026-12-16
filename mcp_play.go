@@ -130,6 +130,8 @@ func registerPlayTools(ctx context.Context, reg *toolRegistrar) error {
 		"Read one subscription by product ID, with its base plans, their regional availability, and every offer hanging off them.",
 		runSubscription)
 
+	addTool(reg, client, "create_product_offer", "Preview a draft one-time product offer. Pause external edits because Play can overwrite a concurrently created offer. Confirm to submit.", runCreateProductOffer)
+	addTool(reg, client, "update_product_offer", "Preview one promotion edit without changing state. Kind settings replace the complete schedule and limit. Regional changes merge by code. Confirm to submit.", runUpdateProductOffer)
 	addTool(reg, client, "create_product", "Preview a new one-time product with localized listings and draft purchase options. Confirm to submit directly to Play. Pause external edits because Play can update an existing product if another editor creates it concurrently.", runCreateProduct)
 	addTool(reg, client, "update_one_time_product", "Preview changes to an existing one-time product's listings, inherited offer tags, tax and compliance settings or payment restrictions. Confirm with the staged token to submit directly to Play.", runUpdateOneTimeProduct)
 	addTool(reg, client, "update_product",

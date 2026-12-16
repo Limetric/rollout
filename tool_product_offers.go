@@ -300,9 +300,14 @@ func runGetProductOffer(ctx context.Context, c *Client, args GetProductOfferArgs
 		return ProductOffer{}, fmt.Errorf("invalid offer_id — pass --offer from rollout play product offers")
 	}
 	body := parent.singleOfferRequest(args.OfferID)
-	var page productOfferPage
-	if err := c.do(ctx, http.MethodPost, parent.path()+":batchGet", nil, body, &page); err != nil {
+	// A partial response cannot establish the complete terms for a write preview.
+	raw, err := c.fetch(ctx, c.cfg.BaseURL+"/"+publisherAPIPath+"/"+parent.path()+":batchGet", http.MethodPost, nil, body, fetchOptions{client: c.http, policy: retryNever, accept: "application/json", requireOK: true})
+	if err != nil {
 		return ProductOffer{}, toolError("get_product_offer", err)
+	}
+	var page productOfferPage
+	if err := json.Unmarshal(raw, &page); err != nil {
+		return ProductOffer{}, fmt.Errorf("decode batchGet offer response: %w", err)
 	}
 	if len(page.Offers) != 1 || page.next() != "" {
 		return ProductOffer{}, fmt.Errorf("expected exactly one offer for %s, got %d — check rollout play product offers", args.OfferID, len(page.Offers))

@@ -171,6 +171,8 @@ rollout play products --format table            # managed and one-time products
 rollout play product get --id premium           # one-time product and options
 rollout play product offers --id premium --purchase-option buy
 rollout play product offer get --id premium --purchase-option buy --offer sale
+rollout play product offer create --id premium --purchase-option buy --offer sale --from-file sale.json
+rollout play product offer update --id premium --purchase-option buy --offer sale --from-file discount.json
 rollout play product offer set-state --id premium --purchase-option buy --offer sale --state active
 rollout play product offer cancel --id premium --purchase-option buy --offer preorder
 rollout play product offer delete --id premium --purchase-option buy --offer winter
@@ -219,6 +221,14 @@ misleading:
   Never conclude that an offer is absent from a partial list. In MCP,
   pass each `next_page_token` back as `page_token` until absent. Use
   `play_get_product_offer` for the regional terms of a specific offer.
+- **`product offer create` and `product offer update` take one confirmation.**
+  Supply all three IDs separately from the JSON file. Review the kind,
+  schedule, redemption limit, purchase option prices and regional terms.
+  Supplied kind objects replace the full schedule and limit. Regions merge
+  by code. List removals in `removeRegions`. Creation requires an unused ID
+  and leaves the offer in draft. Pause external edits because Play can
+  overwrite an offer created between the final check and submission.
+  Preview again if the file or reviewed terms change.
 - **`product offer set-state` takes one confirmation.** Check the parent
   option, offer kind, schedule and regional terms. Activate eligible drafts
   with `active`. Discounted offers and game rewards can also be deactivated
@@ -457,7 +467,8 @@ Every command below is `rollout play <command>`; the shared ones (`confirm`,
 `product purchase-option set-regions`,
 `product purchase-option set-state`,
 `product purchase-option delete`,
-`product offer set-state`, `product offer cancel`,
+`product offer create`, `product offer update`, `product offer set-state`,
+`product offer cancel`,
 `product offer delete`, `subscription base-plan set-prices`,
 `subscription base-plan create`, `subscription base-plan update`,
 `subscription base-plan set-regions`,
