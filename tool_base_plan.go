@@ -42,6 +42,13 @@ func planRows(pkg, id string, raw []byte) ([]any, map[string]map[string]any, err
 	if err != nil {
 		return nil, nil, err
 	}
+	return subscriptionPlanRows(doc)
+}
+
+func subscriptionPlanRows(doc map[string]any) ([]any, map[string]map[string]any, error) {
+	if plans, ok := doc["basePlans"]; ok && plans == nil {
+		return nil, nil, fmt.Errorf("invalid base plans")
+	}
 	if archived, ok := doc["archived"]; ok && archived != false {
 		return nil, nil, fmt.Errorf("expected an unarchived subscription")
 	}
@@ -84,32 +91,13 @@ func planRows(pkg, id string, raw []byte) ([]any, map[string]map[string]any, err
 }
 
 func (i *basePlanIntent) checkVersion(ctx context.Context, c *Client, pkg string, create, confirm bool) error {
-	version := i.Override
+	var regions []planRegionChange
 	if create {
-		q, err := runConvertRegionPrices(ctx, c, ConvertRegionPricesArgs{PackageName: pkg, Price: "USD:1"})
-		if err != nil {
-			return err
-		}
-		if version == "" {
-			version = q.RegionsVersion
-		}
-		currencies := map[string]string{}
-		for _, r := range q.Regions {
-			if r.Price != nil {
-				currencies[r.Region] = r.Price.Currency
-			}
-		}
-		for _, r := range i.Changes.Regions {
-			if currencies[r.Code] == "" || r.Price.Currency != currencies[r.Code] {
-				return fmt.Errorf("check the market and local currency for %s with play_convert_region_prices", r.Code)
-			}
-		}
-	} else if version == "" {
-		var err error
-		version, err = c.currentRegionsVersion(ctx, pkg)
-		if err != nil {
-			return err
-		}
+		regions = i.Changes.Regions
+	}
+	version, err := c.planRegionsVersion(ctx, pkg, i.Override, regions)
+	if err != nil {
+		return err
 	}
 	if confirm && version != i.Version {
 		return fmt.Errorf("regions version changed — run a fresh preview")
@@ -452,13 +440,8 @@ func (i basePlanIntent) verify(pkg string, body map[string]any, raw []byte, crea
 						readback = true
 					}
 				}
-				// Play can populate a billing-period-specific grace period on creation.
-				if create && settings != nil && settings["gracePeriodDuration"] == nil && returned["gracePeriodDuration"] != nil && kind != "prepaidBasePlanType" {
-					var renewal planRenewalChanges
-					if json.Unmarshal(jsonRow(returned), &renewal) != nil || renewal.GracePeriodDuration == nil || renewal.validateRecovery(true) != nil {
-						return false, false
-					}
-					settings["gracePeriodDuration"] = returned["gracePeriodDuration"]
+				if create && !acceptDefaultGrace(kind, settings, returned) {
+					return false, false
 				}
 			}
 		}
@@ -506,5 +489,47 @@ func normalizePlanResponse(plan map[string]any) bool {
 	}
 	normalizePrice(defaults["usdPrice"])
 	normalizePrice(defaults["eurPrice"])
+	return true
+}
+
+func (c *Client) planRegionsVersion(ctx context.Context, pkg, version string, regions []planRegionChange) (string, error) {
+	if len(regions) > 0 {
+		q, err := runConvertRegionPrices(ctx, c, ConvertRegionPricesArgs{PackageName: pkg, Price: "USD:1"})
+		if err != nil {
+			return "", err
+		}
+		if version == "" {
+			version = q.RegionsVersion
+		}
+		currencies := map[string]string{}
+		for _, r := range q.Regions {
+			if r.Price != nil {
+				currencies[r.Region] = r.Price.Currency
+			}
+		}
+		for _, r := range regions {
+			if currencies[r.Code] == "" || r.Price.Currency != currencies[r.Code] {
+				return "", fmt.Errorf("check the market and local currency for %s with play_convert_region_prices", r.Code)
+			}
+		}
+	} else if version == "" {
+		var err error
+		version, err = c.currentRegionsVersion(ctx, pkg)
+		if err != nil {
+			return "", err
+		}
+	}
+	return version, nil
+}
+
+func acceptDefaultGrace(kind string, settings, returned map[string]any) bool {
+	// Play can populate a billing-period-specific grace period on creation.
+	if settings != nil && settings["gracePeriodDuration"] == nil && returned["gracePeriodDuration"] != nil && kind != "prepaidBasePlanType" {
+		var renewal planRenewalChanges
+		if json.Unmarshal(jsonRow(returned), &renewal) != nil || renewal.GracePeriodDuration == nil || renewal.validateRecovery(true) != nil {
+			return false
+		}
+		settings["gracePeriodDuration"] = returned["gracePeriodDuration"]
+	}
 	return true
 }
