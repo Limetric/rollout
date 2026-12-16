@@ -162,6 +162,7 @@ func TestEditProductOffer(t *testing.T) {
 	const regional = "regionalPricingAndAvailabilityConfigs"
 	multi := strings.Replace(draftDiscount, `}]}`, `}`+de+`]}`, 1)
 	product := strings.Replace(editOfferProduct(), `}}]}`, `}},{"regionCode":"DE","availability":"AVAILABLE","price":{"currencyCode":"EUR","units":"7"}}]}`, 1)
+	offersOnly := strings.Replace(editOfferProduct(), "AVAILABLE", "AVAILABLE_FOR_OFFERS_ONLY", 1)
 	pre := strings.NewReplacer("ACTIVE", "DRAFT", "AVAILABLE", "AVAILABLE_IF_RELEASED").Replace(editOfferProduct())
 	for _, tc := range []struct {
 		name              string
@@ -170,6 +171,8 @@ func TestEditProductOffer(t *testing.T) {
 		terms             []string
 	}{
 		{"discount", productOfferEditFake{}, newProductOfferJSON, "discountedOffer," + regional, newProductOfferJSON, []string{"DRAFT", "0.2", "USD"}},
+		{"create on offers-only market", productOfferEditFake{product: offersOnly}, productRewardJSON, "gameRewardOffer," + regional, productRewardJSON, []string{"AVAILABLE_FOR_OFFERS_ONLY", "free"}},
+		{"update on offers-only market", productOfferEditFake{product: offersOnly, offer: draftDiscount}, productOfferTagsJSON, "offerTags", productOfferTagsJSON, []string{"AVAILABLE_FOR_OFFERS_ONLY", "sale"}},
 		{"rent discount", productOfferEditFake{product: rentOfferProduct()}, newProductOfferJSON, "discountedOffer," + regional, newProductOfferJSON, []string{"DRAFT", "rentOption"}},
 		{"preserve unrelated tags", productOfferEditFake{offer: draftDiscount, latestOffer: strings.Replace(draftDiscount, "{", `{"offerTags":[{"tag":"other"}],`, 1)}, absolute, regional, strings.Replace(full, de, "", 1), []string{"USD", "0.2"}},
 		{"preorder", productOfferEditFake{product: pre}, productPreOrderJSON, "preOrderOffer," + regional, productPreOrderJSON, []string{"2098-12-01", "2099-01-01", "2099-01-02", "TWO_POINT_LOWEST"}},

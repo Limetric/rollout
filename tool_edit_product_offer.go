@@ -338,12 +338,12 @@ func checkProductOfferEdit(old, next ProductOffer, opt map[string]any, now time.
 	}
 	for n, r := range regions {
 		if r.Availability == "AVAILABLE" {
-			want := "AVAILABLE"
 			if next.Kind == "pre_order" {
-				want = "AVAILABLE_IF_RELEASED"
-			}
-			if r.ParentAvailability != want {
-				return result, fmt.Errorf("purchase option must be %s in %s", want, r.Code)
+				if r.ParentAvailability != "AVAILABLE_IF_RELEASED" {
+					return result, fmt.Errorf("purchase option must be AVAILABLE_IF_RELEASED in %s", r.Code)
+				}
+			} else if r.ParentAvailability != "AVAILABLE" && r.ParentAvailability != "AVAILABLE_FOR_OFFERS_ONLY" {
+				return result, fmt.Errorf("purchase option must be AVAILABLE or AVAILABLE_FOR_OFFERS_ONLY in %s", r.Code)
 			}
 		}
 		var market productOfferRegion
