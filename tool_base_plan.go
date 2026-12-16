@@ -48,8 +48,13 @@ func planRows(pkg, id string, raw []byte) ([]any, map[string]map[string]any, err
 	if err != nil {
 		return nil, nil, err
 	}
+	// A subscription awaiting its first plan may omit the repeated field.
+	// Require its listings so an identity-only response cannot erase siblings.
 	if len(rows) == 0 {
-		return nil, nil, fmt.Errorf("missing base plans — check the subscription in Play Console")
+		listings, _, err := indexCatalogueRows(doc["listings"], "languageCode")
+		if err != nil || len(listings) == 0 {
+			return nil, nil, fmt.Errorf("incomplete subscription — check the listings in Play Console")
+		}
 	}
 	for key, row := range index {
 		if !subscriptionChildID.MatchString(key) || row["basePlanId"] != key {

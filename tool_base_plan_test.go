@@ -423,3 +423,17 @@ func TestBasePlanReturnedGrace(t *testing.T) {
 		})
 	}
 }
+
+func TestCreateBasePlanFirstPlan(t *testing.T) {
+	isolateState(t)
+	const parent = `{"packageName":"com.example.app","productId":"premium","listings":[{"languageCode":"en-US","title":"Premium"}]}`
+	response := basePlanPatch(t, parent, newAutoPlan)
+	api := regionEditFake{parent: parent, latest: strings.Replace(parent, "{", `{"basePlans":[],`, 1), patchStatus: 200, patchBody: response}.server(t)
+	c := newTestClient(t, api)
+	token := stageBasePlanEdit(t, c, api, true, planEditArgs(t, "intro", newAutoPlan))
+	res, err := runConfirm(t.Context(), c, token)
+	if err != nil || !res.Applied {
+		t.Fatal(res, err)
+	}
+	checkCataloguePatch(t, api.seen()[4], pricedSubscriptionPath, "2026/01", "basePlans", strings.Replace(response, `"state":"DRAFT",`, "", 1))
+}
