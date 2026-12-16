@@ -14,6 +14,7 @@ Everything `rollout` does with Google Play, and what you need to set up first.
 - [Release semantics](#release-semantics)
 - [Monetization semantics](#monetization-semantics)
   - [One-time product metadata](#one-time-product-metadata)
+  - [Creating and updating purchase options](#creating-and-updating-purchase-options)
   - [Purchase option regions](#purchase-option-regions)
   - [Subscription metadata](#subscription-metadata)
   - [Base plan regions](#base-plan-regions)
@@ -212,6 +213,16 @@ rollout play product set-prices --id premium --purchase-option buy \
   --price IN:INR:199 --price US:USD:4.99
 rollout confirm <token>
 
+# Create a buy option with initial regional terms
+rollout play product purchase-option create --id premium --purchase-option permanent \
+  --from-file option.json
+rollout confirm <token>
+
+# Edit a separate existing rental option
+rollout play product purchase-option update --id premium --purchase-option weekend \
+  --from-file rental.json
+rollout confirm <token>
+
 # Change availability, pricing and future markets for one purchase option
 rollout play product purchase-option set-regions --id premium --purchase-option permanent \
   --from-file regions.json
@@ -405,6 +416,8 @@ Monetization:
 | `play_delete_subscription` | Delete a subscription that has never had a published base plan (two confirmations, no offers allowed) |
 | `play_update_product` | Create or update a managed product (previews per-region price deltas) |
 | `play_set_product_prices` | Preview and change regional prices for one buy or rent option on a one-time product |
+| `play_create_purchase_option` | Add a buy or rent option with initial regional terms to an existing one-time product |
+| `play_update_purchase_option` | Edit one option's buy or rental terms, tags or withdrawal rights |
 | `play_set_purchase_option_regions` | Set availability, local prices and future-market defaults for one buy or rent option |
 | `play_set_purchase_option_state` | Activate or deactivate one buy or rent option (two confirmations to deactivate) |
 | `play_delete_purchase_option` | Delete one draft purchase option (two confirmations, explicit cascade required for draft offers) |
@@ -520,7 +533,7 @@ decides what can write to it.
 | Resource | Holds | Written by |
 | --- | --- | --- |
 | `inappproducts` | Managed products (the original catalogue) | `play_update_product` |
-| `monetization.oneTimeProducts` | One-time products with purchase options and offers | `play_update_one_time_product`, `play_delete_product`, `play_set_product_prices`, `play_set_purchase_option_regions`, `play_set_purchase_option_state`, `play_delete_purchase_option`, `play_set_product_offer_state`, `play_cancel_product_offer`, `play_delete_product_offer` |
+| `monetization.oneTimeProducts` | One-time products with purchase options and offers | `play_update_one_time_product`, `play_delete_product`, `play_set_product_prices`, `play_create_purchase_option`, `play_update_purchase_option`, `play_set_purchase_option_regions`, `play_set_purchase_option_state`, `play_delete_purchase_option`, `play_set_product_offer_state`, `play_cancel_product_offer`, `play_delete_product_offer` |
 | `monetization.subscriptions` | Subscriptions, their base plans, and offers | `play_update_subscription`, `play_delete_subscription`, `play_set_base_plan_prices`, `play_set_base_plan_regions`, `play_migrate_base_plan_prices`, `play_set_base_plan_state`, `play_delete_base_plan`, `play_set_offer_state`, `play_delete_subscription_offer` |
 
 `play_products` reads the first two and tags every row with its source.
@@ -942,6 +955,95 @@ directly to Play without automatic retries. Changes can take time to appear.
 If Play omits cleared tags or payment restrictions from the response,
 Rollout reads the product again to verify all requested changes. If the
 result is uncertain, check Play before trying again.
+
+### Creating and updating purchase options
+
+Use `product purchase-option create` for an unused option ID on an existing
+one-time product. Use `product purchase-option update` for an existing option.
+Supply both IDs as arguments. The [CLI examples](#everyday-commands) read
+only the contents of `changes` from each file. Override the configured app
+with `--package` or `package_name`.
+
+For example, save this as `option.json` to create a buy option in Germany.
+Over MCP, call `play_create_purchase_option` with `product_id` set to
+`premium`, `purchase_option_id` set to `permanent` and this object as `changes`.
+
+```json
+{
+  "buyOption": {"multiQuantityEnabled": true, "legacyCompatible": false},
+  "offerTags": [{"tag": "permanent"}],
+  "regionalPricingAndAvailabilityConfigs": [
+    {
+      "regionCode": "DE",
+      "availability": "AVAILABLE",
+      "price": {"currencyCode": "EUR", "units": "4", "nanos": 490000000}
+    }
+  ]
+}
+```
+
+Include exactly one of `buyOption` or `rentOption` and initial regional
+availability and local prices. Rollout uses a USD 1 Play quote to verify
+currencies and keeps the prices you supplied. The parent product supplies
+the regions version. A new option starts in `DRAFT` even with `AVAILABLE`.
+Use `product purchase-option set-state` to activate it separately.
+
+Reserve `AVAILABLE_IF_RELEASED` for buy options with planned pre-orders.
+`NO_LONGER_AVAILABLE` cannot be an initial setting. To include future
+markets, supply `newRegionsConfig` with `availability` set to `AVAILABLE`
+and both `usdPrice` and `eurPrice`.
+
+This `play_update_purchase_option` request clears the consumption time limit
+on an existing rental and replaces its tags. For the CLI, save only the
+inner `changes` object as `rental.json`.
+
+```json
+{
+  "product_id": "premium",
+  "purchase_option_id": "weekend",
+  "changes": {
+    "rentOption": {"expirationPeriod": ""},
+    "offerTags": [{"tag": "weekend"}]
+  }
+}
+```
+
+- **Buy options** support `multiQuantityEnabled` and `legacyCompatible`.
+  Only one buy option per product can support legacy billing flows.
+- **Rent options** require an ISO 8601 `rentalPeriod` from purchase.
+  Optional `expirationPeriod` limits time after use starts. Omit it on
+  creation for no extra limit. Clear it on update with an empty string
+  to leave only the overall rental period in place.
+- **Tags** replace the entire option tag list. Use `"offerTags": []` to
+  clear it. Linked offers inherit option tags in the billing library.
+- **Withdrawal rights** use `taxAndComplianceSettings.withdrawalRightType`.
+  Use `WITHDRAWAL_RIGHT_SERVICE` for services or explicitly set
+  `WITHDRAWAL_RIGHT_DIGITAL_CONTENT` to restore the default.
+
+If you change the rental period, check that the existing expiration period
+still fits or change both in the same request.
+
+| Rental period | Allowed expiration periods when set |
+| --- | --- |
+| `PT48H` | `PT24H` |
+| `PT72H` | `PT24H`, `PT48H` |
+| `P30D` | `PT24H`, `PT48H`, `P1W` |
+| `P60D` | `P1M` |
+
+Omitted settings stay unchanged. You cannot switch between buy and rent.
+Use separate commands for [later regional edits](#purchase-option-regions),
+state changes and deletion.
+
+Check the app, IDs, state, regions version and proposed terms. Confirm once
+with `rollout confirm <token>` or the same MCP tool with
+`{"confirm":"<token>"}`. The token stores the validated changes. Preview
+again to use a revised file. Under the shared product lock, Rollout rereads
+the parent and rechecks the option's presence, terms and pinned version.
+Conflicts require a fresh preview. Rollout merges into the latest purchase
+options, preserving sibling order, existing offers and unrelated settings.
+Pause external edits during the final read and write. Rollout submits the
+purchase options directly to Play without automatic retries. Changes can
+take time to appear. If the result is uncertain, check Play before retrying.
 
 ### Purchase option regions
 

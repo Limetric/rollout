@@ -180,6 +180,8 @@ rollout play convert-region-prices --price USD:4.99 --format table
 
 rollout play product set --sku coins_100 --from-file product.json
 rollout play product set-prices --id premium --purchase-option buy --price IN:INR:199
+rollout play product purchase-option create --id premium --purchase-option permanent --from-file option.json
+rollout play product purchase-option update --id premium --purchase-option weekend --from-file rental.json
 rollout play product purchase-option set-regions --id premium --purchase-option permanent --from-file regions.json
 rollout play product purchase-option set-state --id premium --purchase-option weekend --state inactive
 rollout play product purchase-option delete --id premium --purchase-option seasonal
@@ -257,6 +259,14 @@ misleading:
   availability. Always pass `--purchase-option`, even for a single option.
   Verify the buy or rent kind and the product's regions version in the preview.
   Avoid concurrent edits from Play Console or a different state directory.
+- **`product purchase-option create` adds one option to an existing product.**
+  Pass IDs as flags. Include one of `buyOption` or `rentOption` plus initial
+  `regionalPricingAndAvailabilityConfigs` in the file. Verify the local
+  prices and parent regions version. Confirm once. Activate separately.
+- **`product purchase-option update` preserves the option kind and state.**
+  Supply changed settings only. Empty `expirationPeriod` clears the rental
+  consumption limit. `offerTags` replaces the option's tags and `[]` clears
+  them. Check withdrawal rights and inherited tags before confirming once.
 - **`product purchase-option set-regions` keeps the option's global state.**
   Put `regionalPricingAndAvailabilityConfigs` or `newRegionsConfig` in the
   changes file. Supply availability and a full local price for new regions.
@@ -405,7 +415,9 @@ Every command below is `rollout play <command>`; the shared ones (`confirm`,
 `release halt`, `release resume`, `release complete`, `promote`, `testers set`,
 `countries set`, `deobfuscation upload`, `listing set`, `listing delete`,
 `listing sync`, `images upload`, `images delete`, `details set`,
-`product set`, `product update`, `product delete`, `product set-prices`, `product purchase-option set-regions`,
+`product set`, `product update`, `product delete`, `product set-prices`,
+`product purchase-option create`, `product purchase-option update`,
+`product purchase-option set-regions`,
 `product purchase-option set-state`,
 `product purchase-option delete`,
 `product offer set-state`, `product offer cancel`,

@@ -37,7 +37,7 @@ You (or the agent) apply it on purpose, or it expires.
 
 | Platform | Setup guide | Surface |
 | --- | --- | --- |
-| Google Play | [`docs/play.md`](docs/play.md) | 73 tools — tracks, releases, listings, in-app products and subscriptions, reviews, Android vitals, and the CSV report exports |
+| Google Play | [`docs/play.md`](docs/play.md) | 75 tools — tracks, releases, listings, in-app products and subscriptions, reviews, Android vitals, and the CSV report exports |
 
 The platform registry exists so a second store (App Store Connect is the
 obvious one) is a new file rather than an edit to the shared auth, config, and
@@ -187,6 +187,8 @@ Update [a one-time product](docs/play.md#one-time-product-metadata) or
 listings, tax and compliance settings or payment restrictions. One-time
 product tags also reach purchase options and offers in the billing library.
 
+[Create or update a purchase option](docs/play.md#creating-and-updating-purchase-options)
+to configure buy or rental terms. New options require separate activation.
 Use [purchase option regions](docs/play.md#purchase-option-regions) to
 set availability and prices for one buy or rent option.
 Use [base plan regions](docs/play.md#base-plan-regions) to control new

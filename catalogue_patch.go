@@ -146,11 +146,13 @@ func (d *catalogueDiff) mergeFields(dst, src map[string]any, prefix string) erro
 		}
 		if old == nil {
 			switch k {
-			case "isTokenizedDigitalAsset", "eligibleForStreamingServiceTaxRate":
+			case "isTokenizedDigitalAsset", "eligibleForStreamingServiceTaxRate", "multiQuantityEnabled", "legacyCompatible":
 				old = false
+			case "withdrawalRightType":
+				old = "WITHDRAWAL_RIGHT_DIGITAL_CONTENT"
 			case "streamingTaxType":
 				old = noStreamingTax
-			case "description":
+			case "expirationPeriod", "description":
 				old = ""
 			case "benefits", "regionCodes", "offerTags":
 				old = []any{}
