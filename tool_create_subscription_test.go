@@ -299,8 +299,8 @@ func TestCreateSubscriptionGuardsAndLock(t *testing.T) {
 	if _, err := runConfirm(t.Context(), c, token); err == nil || !strings.Contains(err.Error(), "blocked_operations") || len(api.calls()) != before {
 		t.Fatalf("blocked confirmation: %v, %v", err, api.calls())
 	}
-	if res, err := runCreateSubscription(t.Context(), c, a); err == nil || !strings.Contains(err.Error(), "blocked_operations") || res.Applied || res.ConfirmToken != "" {
-		t.Fatalf("blocked preview %+v: %v", res, err)
+	if res, err := runCreateSubscription(t.Context(), c, a); err == nil || !strings.Contains(err.Error(), "blocked_operations") || res.Applied || res.ConfirmToken != "" || len(api.calls()) != before {
+		t.Fatalf("blocked preview %+v: %v, new requests %v", res, err, api.calls()[before:])
 	}
 	t.Setenv("PLAY_BLOCKED_OPS", "")
 	lock, err := acquirePriceLock(t.Context(), "subscription", "com.example.app", "premium")

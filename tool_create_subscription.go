@@ -128,6 +128,11 @@ func runCreateSubscription(ctx context.Context, c *Client, a CreateSubscriptionA
 	if a.Subscription == nil {
 		return WriteResult{}, fmt.Errorf("provide the subscription using --from-file or MCP subscription")
 	}
+	// The default-language check opens an edit, which can invalidate a release
+	// using the same credentials. Refuse blocked previews before any Play call.
+	if err := checkBlockedOperation(tool, loadSafetyConfig()); err != nil {
+		return WriteResult{}, err
+	}
 	i := createSubscriptionIntent{ProductID: a.ProductID, Override: a.RegionsVersion, Subscription: *a.Subscription}
 	if err := i.check(ctx, c, pkg, false); err != nil {
 		return WriteResult{}, toolError(tool, fmt.Errorf("preview %s: %w", i.path(pkg), err))
