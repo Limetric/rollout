@@ -908,6 +908,12 @@ after the required notice period, subject to the [requested mode](https://develo
   Play can fall back to opt-in if regional, frequency or amount limits
   prevent opt-out. Rollout sends the exact mode you requested.
 
+**Check for a migration already in progress before confirming.** Rollout
+rechecks catalogue prices but cannot detect pending subscriber price changes.
+If [two migrations overlap](https://developer.android.com/google/play/billing/price-changes#handle-overlapping-price-changes),
+Play cancels the pending change for subscribers included in both migrations.
+The new price change replaces it and starts a new notice period.
+
 Check each region's target amount, currency, cutoff and mode in the
 preview. Prior prices and affected subscriber counts are unknown. Rollout
 uses Play's current regions version without an override. The token stores

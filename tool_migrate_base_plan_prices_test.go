@@ -115,6 +115,8 @@ func stagePriceMigration(t *testing.T, c *Client, api *fakePlayAPI, pkg string) 
 			path, "auto-renewing P1M", "2026/01",
 			"IN: INR 149, cutoff 2024-01-01T00:00:00Z, PRICE_INCREASE_TYPE_OPT_IN",
 			"US: USD 3.99, cutoff 2025-02-01T12:30:45Z, PRICE_INCREASE_TYPE_OPT_OUT",
+			"check whether a migration is already in progress", "cannot detect overlap",
+			"subscribers in both migrations", "cancels the pending price change", "starts a new notice period",
 			"strictly before", "notifies affected subscribers", "next billing", "notice period", "acceptance", "cancellation",
 			"Play Console", "regional", "frequency", "amount", "fall back to opt-in", "hours",
 		} {

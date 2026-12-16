@@ -261,7 +261,10 @@ misleading:
   increases after notice. Opt-in requires acceptance to avoid cancellation.
   `PRICE_INCREASE_TYPE_OPT_OUT` requires a first opt-out increase in Play
   Console for the app and an in-app notice. Play can fall back to opt-in
-  based on regional, frequency or amount limits. Get two separate approvals.
+  based on regional, frequency or amount limits. Before each approval, ask
+  the operator to check for a migration already in progress. Rollout cannot
+  detect overlap. For subscribers in both migrations, Play cancels the pending
+  change and starts a new notice period for the replacement. Get two separate approvals.
   Report acceptance separately from billing completion. If submission is
   uncertain, check Play Console before any further action.
 - **Deactivating does not cancel anybody.** It stops *new* subscribers. Everyone

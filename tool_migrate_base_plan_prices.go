@@ -140,6 +140,7 @@ func (i migrationIntent) summary(pkg string) string {
 	for _, r := range i.Request.Regions {
 		fmt.Fprintf(&b, "\n%s: %s, cutoff %s, %s", r.RegionCode, i.Targets[r.RegionCode].String(), r.OldestAllowedPriceVersionTime, r.PriceIncreaseType)
 	}
+	b.WriteString("\nBefore confirming, check whether a migration is already in progress. Rollout cannot detect overlap. For subscribers in both migrations, Play cancels the pending price change and starts a new notice period for the replacement.")
 	b.WriteString("\nPlay notifies affected subscribers. Decreases apply at the next billing date. Increases apply after the notice period. Subscriber counts and prior prices are unknown.\nOpt-in increases require acceptance to avoid cancellation. Opt-out increases require an in-app notice. The first opt-out increase for this app must be initiated in Play Console. Play can fall back to opt-in if regional, frequency or amount limits are not met. Pause external edits until submission.")
 	return b.String()
 }
