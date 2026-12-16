@@ -168,6 +168,7 @@ func TestSubscriptionOfferEdits(t *testing.T) {
 		name, offer, latest, input, mask, want string
 		terms                                  []string
 	}{
+		{"developer determined", strings.Replace(draftSubscriptionOffer, "{", `{"targeting":{},`, 1), draftSubscriptionOffer, offerEditTags, "offerTags", offerEditTags, []string{"special"}},
 		{"free", "", "", newSubscriptionOfferJSON, "", newSubscriptionOfferJSON, []string{"P7D", "free", "IN"}},
 		{"two phases", "", "", offerEditPricing, "", offerEditPricing, []string{"2030-01", "2030-03", "acquisitionRule", "promo", "free", "absoluteDiscount", "relativeDiscount", "otherRegionsPrices", "USD", "EUR"}},
 		{"fixed replacement", draftSubscriptionOffer, "", fixed, "phases", fixed, []string{"DRAFT", "49", "17", "INR"}},
@@ -411,7 +412,9 @@ func TestSubscriptionOfferEditClears(t *testing.T) {
 		name, readback string
 		applied        bool
 	}{
-		{"verified", cleared, true}, {"omitted but unchanged", old, false},
+		{"verified", cleared, true},
+		{"empty targeting", strings.Replace(cleared, "{", `{"targeting":{},`, 1), true},
+		{"omitted but unchanged", old, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			isolateState(t)
@@ -472,6 +475,40 @@ func TestSubscriptionOfferRepair(t *testing.T) {
 			token := stageOfferEdit(t, c, false, offerEditArgs(t, tc.change)).ConfirmToken
 			if res, err := runConfirm(t.Context(), c, token); err != nil || !res.Applied {
 				t.Fatalf("repair: %+v %v", res, err)
+			}
+		})
+	}
+}
+
+func TestSubscriptionOfferDisabledFreeMarket(t *testing.T) {
+	parent := strings.Replace(pricedSubscription, `"newSubscriberAvailability":true,"price":{"currencyCode":"INR","units":"149"}`, `"newSubscriberAvailability":false`, 1)
+	old := `{` + offerEditIdentity + `"state":"DRAFT",` + newSubscriptionOfferJSON[1:]
+	disabled := strings.Replace(old, "true", "false", 1)
+	const disable = `{"regionalConfigs":[{"regionCode":"IN","newSubscriberAvailability":false}]}`
+	for _, tc := range []struct{ name, offer, change, latest string }{
+		{"disable", old, disable, ""},
+		{"edit tags", disabled, offerEditTags, ""},
+		{"parent drift", disabled, offerEditTags, pricedSubscription},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			isolateState(t)
+			api := offerEditFake{parent: parent, offer: tc.offer, latestParent: tc.latest}.server(t)
+			c := newTestClient(t, api)
+			token := stageOfferEdit(t, c, false, offerEditArgs(t, tc.change)).ConfirmToken
+			res, err := runConfirm(t.Context(), c, token)
+			if success := tc.latest == ""; (err == nil) != success || res.Applied != success || api.sawCall("PATCH", deleteOfferPath) != success {
+				t.Fatalf("%+v %v %v", res, err, api.calls())
+			}
+		})
+	}
+	for _, mode := range []string{`"relativeDiscount":0.5`, `"price":{"currencyCode":"INR","units":"5"}`, `"absoluteDiscount":{"currencyCode":"INR","units":"1"}`} {
+		t.Run(mode, func(t *testing.T) {
+			isolateState(t)
+			api := offerEditFake{parent: parent, offer: disabled}.server(t)
+			input := strings.Replace(newSubscriptionOfferJSON, "true", "false", 1)
+			input = strings.Replace(input, `"free":{}`, mode, 1)
+			if res, err := runUpdateSubscriptionOffer(t.Context(), newTestClient(t, api), offerEditArgs(t, input)); err == nil || res.ConfirmToken != "" {
+				t.Fatalf("missing price accepted: %+v %v", res, err)
 			}
 		})
 	}

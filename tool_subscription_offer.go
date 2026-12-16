@@ -76,6 +76,11 @@ func (i subscriptionOfferIntent) document(pkg string, raw []byte) (map[string]an
 			return nil, fmt.Errorf("unexpected null %s in offer", key)
 		}
 	}
+	// Play represents developer-determined eligibility as either {} or
+	// omission. Normalize reads before validation, drift checks and verification.
+	if targeting, ok := doc["targeting"].(map[string]any); ok && len(targeting) == 0 {
+		delete(doc, "targeting")
+	}
 	if err := validateFullOffer(doc); err != nil {
 		return nil, fmt.Errorf("incomplete offer from Play: %w", err)
 	}

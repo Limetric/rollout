@@ -68,6 +68,13 @@ func offerPlanTerms(plan, old, next map[string]any) (map[string]any, error) {
 		}
 		for _, r := range phase.Regions {
 			parent := markets[strings.ToLower(r.Code)]
+			// A disabled base-plan market can omit its price. Availability
+			// was checked above, and a free phase needs no price comparison.
+			_, priced := parent["price"]
+			available, specified := parent["newSubscriberAvailability"]
+			if !priced && (!specified || available == false) && r.Free != nil {
+				continue
+			}
 			if err := checkOfferAmount(parent["price"], r.Price, r.Absolute, period == phase.Duration); err != nil {
 				return nil, fmt.Errorf("%s: %w", r.Code, err)
 			}
