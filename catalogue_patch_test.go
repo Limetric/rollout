@@ -15,6 +15,9 @@ func TestCataloguePatchOmittedClear(t *testing.T) {
 		name, input, reply string
 		success            bool
 	}{
+		{"unreadable GET", clearTags, `{"productId":`, false},
+		{"missing unchanged field", clearTags, strings.Replace(withoutTags, `"restrictedPaymentCountries":{"regionCodes":["US","CA"]},`, "", 1), false},
+		{"both sets cleared", `{"offerTags":[],"restrictedPaymentCountries":{"regionCodes":[]}}`, strings.Replace(withoutTags, `"restrictedPaymentCountries":{"regionCodes":["US","CA"]},`, "", 1), true},
 		{"countries missing", clearCountries, partial, false},
 		{"tags missing", clearTags, partial, false},
 		{"missing options", clearTags, strings.Replace(partial, `"packageName"`, `"listings":[{"languageCode":"en-US","title":"A","description":"B"}],"packageName"`, 1), false},
@@ -28,7 +31,7 @@ func TestCataloguePatchOmittedClear(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			isolateState(t)
-			api := oneTimeProductUpdateFake{patchBody: tc.reply}.server(t)
+			api := oneTimeProductUpdateFake{patchBody: partial, afterPatch: tc.reply}.server(t)
 			c := newTestClient(t, api)
 			token := stageOneTimeProductUpdate(t, c, oneTimeProductUpdateArgs(t, tc.input))
 			res, err := runConfirm(t.Context(), c, token)
@@ -36,7 +39,7 @@ func TestCataloguePatchOmittedClear(t *testing.T) {
 				t.Fatalf("confirmation %+v, error %v", res, err)
 			}
 			checkOneTimeProductUpdateAudit(t, c, token, tc.success)
-			if seen := api.seen(); len(seen) != 3 || seen[2].Method != "PATCH" {
+			if seen := api.seen(); len(seen) != 4 || seen[2].Method != "PATCH" || seen[3].Method != "GET" {
 				t.Fatal(api.calls())
 			}
 		})
@@ -51,8 +54,25 @@ func TestCataloguePatchOmittedClear(t *testing.T) {
 			t.Fatalf("confirmation %+v, error %v", res, err)
 		}
 		checkSubscriptionUpdateAudit(t, c, token, false)
-		if seen := api.seen(); len(seen) != 5 || seen[4].Method != "PATCH" {
+		if seen := api.seen(); len(seen) != 6 || seen[4].Method != "PATCH" || seen[5].Method != "GET" {
 			t.Fatal(api.calls())
 		}
 	})
+}
+
+func TestCataloguePatchPartialListingAndTagResponse(t *testing.T) {
+	isolateState(t)
+	updated := strings.Replace(editableOneTimeProduct, "Premium", "Gold", 1)
+	partial := updated[:strings.Index(updated, `"offerTags"`)] + updated[strings.Index(updated, `"purchaseOptions"`):]
+	api := oneTimeProductUpdateFake{patchBody: partial, afterPatch: updated}.server(t)
+	c := newTestClient(t, api)
+	token := stageOneTimeProductUpdate(t, c, oneTimeProductUpdateArgs(t, `{"listings":[{"languageCode":"en-US","title":"Gold"}],"offerTags":[]}`))
+	res, err := runConfirm(t.Context(), c, token)
+	if err == nil || res.Applied {
+		t.Fatalf("tags still present: %+v %v", res, err)
+	}
+	checkOneTimeProductUpdateAudit(t, c, token, false)
+	if seen := api.seen(); len(seen) != 4 || seen[2].Method != "PATCH" || seen[3].Method != "GET" {
+		t.Fatal(api.calls())
+	}
 }

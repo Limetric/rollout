@@ -42,6 +42,7 @@ func oneTimeProductUpdateArgs(t *testing.T, input string) UpdateOneTimeProductAr
 type oneTimeProductUpdateFake struct {
 	pkg, initial, latest   string
 	getStatus, patchStatus int
+	afterPatch             string
 	patchBody              string
 }
 
@@ -65,6 +66,9 @@ func (f oneTimeProductUpdateFake) server(t *testing.T) *fakePlayAPI {
 			body := f.initial
 			if reads.Add(1) > 1 && f.latest != "" {
 				body = f.latest
+			}
+			if reads.Load() == 3 && f.afterPatch != "" {
+				body = f.afterPatch
 			}
 			writeJSON(w, 200, replacePkg(body))
 		case r.Method == "PATCH" && r.URL.Path == replacePkg(oneTimeProductUpdatePath) && reads.Load() == 2:
@@ -164,7 +168,8 @@ func TestUpdateOneTimeProductClearsTagsAndReplacesLocale(t *testing.T) {
 	isolateState(t)
 	const pkg = "com.other.app"
 	// Play may omit cleared tags and reorder localized listings.
-	api := oneTimeProductUpdateFake{pkg: pkg, patchBody: `{
+	after := strings.NewReplacer(`{"languageCode":"fr-FR","title":"Achat","description":"Accès complet"}`, `{"languageCode":"it-IT","title":"Acquisto","description":"Accesso completo"}`, `"offerTags":[{"tag":"vip"},{"tag":"special"}],`, "").Replace(editableOneTimeProduct)
+	api := oneTimeProductUpdateFake{pkg: pkg, afterPatch: after, patchBody: `{
  "packageName":"com.other.app","productId":"premium",
  "regionsVersion":{"version":"2026/01"},
  "purchaseOptions":[{"purchaseOptionId":"buy-now","state":"ACTIVE","buyOption":{},"offerTags":[{"tag":"child"}]}],
@@ -177,7 +182,7 @@ func TestUpdateOneTimeProductClearsTagsAndReplacesLocale(t *testing.T) {
 	res, err := runUpdateOneTimeProduct(t.Context(), c, UpdateOneTimeProductArgs{Confirm: token})
 	get := "GET " + strings.Replace(offerProductPath, "com.example.app", pkg, 1)
 	patch := strings.Replace(oneTimeProductUpdatePath, "com.example.app", pkg, 1)
-	if err != nil || !res.Applied || !reflect.DeepEqual(api.calls(), []string{get, get, "PATCH " + patch}) {
+	if err != nil || !res.Applied || !reflect.DeepEqual(api.calls(), []string{get, get, "PATCH " + patch, get}) {
 		t.Fatalf("confirm = %+v, error %v, requests %v", res, err, api.calls())
 	}
 	checkCataloguePatch(t, api.seen()[2], patch, "2026/01", "listings,offerTags", `{

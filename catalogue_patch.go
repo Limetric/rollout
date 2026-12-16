@@ -292,26 +292,61 @@ func normalizeTaxRate(row map[string]any) {
 	}
 }
 
-// Check presence before normalization turns explicit empty sets into
-// absent fields. A partial response must provide the actual list.
-func explicitCatalogueField(doc map[string]any, field string) bool {
-	switch field {
-	case "restrictedPaymentCountries":
-		restrictions, _ := doc[field].(map[string]any)
-		_, ok := restrictions["regionCodes"].([]any)
-		return ok
-	case "offerTags":
-		_, ok := doc[field].([]any)
-		return ok
-	default:
-		return doc[field] != nil
+// A PATCH can echo an arbitrary subset of fields. If a cleared set is
+// absent, verify all masked fields together on a fresh GET under the lock.
+func (patch *cataloguePatch) needsReadback(got map[string]any) bool {
+	for _, field := range patch.mask {
+		want, actual := patch.body[field], got[field]
+		switch field {
+		case "restrictedPaymentCountries":
+			w, _ := want.(map[string]any)
+			a, _ := actual.(map[string]any)
+			want, actual = w["regionCodes"], a["regionCodes"]
+		case "offerTags":
+		default:
+			continue
+		}
+		if values, ok := want.([]any); ok && len(values) == 0 && actual == nil {
+			return true
+		}
 	}
+	return false
+}
+
+func (patch *cataloguePatch) readback(ctx context.Context, c *Client, p *PendingMutation, productID string) (map[string]any, error) {
+	var raw json.RawMessage
+	if p.Tool == "update_one_time_product" {
+		product, err := runGetProduct(ctx, c, GetProductArgs{PackageName: p.PackageName, ProductID: productID, IncludeRaw: true})
+		if err != nil {
+			return nil, err
+		}
+		raw = product.Raw
+	} else {
+		sub, err := c.getSubscription(ctx, p.PackageName, productID)
+		if err != nil {
+			return nil, err
+		}
+		raw = sub.Raw
+	}
+	got, err := catalogueDocument(p.PackageName, productID, raw)
+	if err != nil {
+		return nil, err
+	}
+	if !patch.completeResponse(got, p.Tool) {
+		return nil, fmt.Errorf("incomplete catalogue readback")
+	}
+	return got, nil
 }
 
 // Play can omit cleared sets in a full resource. Require the complete
 // listing inventory and, for one-time products, the purchase options and
 // version. A version or unrelated field alone cannot prove a clear.
 func (patch *cataloguePatch) completeResponse(got map[string]any, tool string) bool {
+	for field, value := range patch.merged {
+		if value != nil && !slices.Contains(patch.mask, field) && got[field] == nil {
+			return false
+		}
+	}
 	product := tool == "update_one_time_product"
 	for field, key := range map[string]string{"listings": "languageCode", "purchaseOptions": "purchaseOptionId"} {
 		if field == "purchaseOptions" && !product {
@@ -353,9 +388,10 @@ func (patch *cataloguePatch) submit(ctx context.Context, c *Client, p *PendingMu
 	if err != nil {
 		return nil, fmt.Errorf("cannot verify update for %s — check Play Console: %w", path, err)
 	}
-	for _, field := range patch.mask {
-		if !explicitCatalogueField(got, field) && !patch.completeResponse(got, p.Tool) {
-			return nil, fmt.Errorf("cannot verify %s in incomplete response for %s — check Play Console before retrying", field, path)
+	if patch.needsReadback(got) {
+		got, err = patch.readback(ctx, c, p, productID)
+		if err != nil {
+			return nil, fmt.Errorf("cannot verify update for %s after submission — check Play Console before retrying: %w", path, err)
 		}
 	}
 	if v, exists := got["regionsVersion"]; exists {

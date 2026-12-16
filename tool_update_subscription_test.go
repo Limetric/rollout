@@ -41,6 +41,7 @@ func subscriptionUpdateArgs(t *testing.T, input string) UpdateSubscriptionArgs {
 type subscriptionUpdateFake struct {
 	pkg, latest, latestVersion, latestDefault string
 	getStatus, patchStatus                    int
+	afterPatch                                string
 	patchBody                                 string
 }
 
@@ -63,6 +64,9 @@ func (f subscriptionUpdateFake) server(t *testing.T) *fakePlayAPI {
 			body := editableSubscription
 			if reads.Add(1) > 1 && f.latest != "" {
 				body = f.latest
+			}
+			if reads.Load() == 3 && f.afterPatch != "" {
+				body = f.afterPatch
 			}
 			writeJSON(w, 200, replacePkg(body))
 		case r.Method == "POST" && r.RequestURI == replacePkg(migrationQuotePath):
@@ -341,7 +345,8 @@ func TestUpdateSubscriptionGuardsAndLock(t *testing.T) {
 // A successful Play response can omit cleared values and reorder locales.
 func TestUpdateSubscriptionClearsAndCreatesListing(t *testing.T) {
 	isolateState(t)
-	api := subscriptionUpdateFake{patchBody: `{
+	after := strings.NewReplacer(`"description":"Original","benefits":["Music","Video"],`, "", `"listings":[`, `"listings":[{"languageCode":"it-IT","title":"Abbonamento"},`, `"restrictedPaymentCountries":{"regionCodes":["US","CA"]},`, "").Replace(editableSubscription)
+	api := subscriptionUpdateFake{afterPatch: after, patchBody: `{
  "packageName":"com.example.app","productId":"premium",
  "listings":[{"languageCode":"it-IT","title":"Abbonamento"},
  {"languageCode":"en-US","title":"Premium","future":12},
@@ -354,7 +359,7 @@ func TestUpdateSubscriptionClearsAndCreatesListing(t *testing.T) {
 		t.Fatalf("confirmation = %+v, error %v", res, err)
 	}
 	seen := api.seen()
-	if len(seen) != 5 {
+	if len(seen) != 6 || seen[5].Method != "GET" {
 		t.Fatal(api.calls())
 	}
 	checkCataloguePatch(t, seen[4], pricedSubscriptionPath, "2026/01", "listings,restrictedPaymentCountries", `{

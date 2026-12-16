@@ -939,7 +939,9 @@ targeted values or the regions version require a new preview. Rollout
 preserves unrelated edits, purchase options and offers. Pause external
 edits during the final read and write. Rollout submits only changed fields
 directly to Play without automatic retries. Changes can take time to appear.
-If the result is uncertain, check Play before trying again.
+If Play omits cleared tags or payment restrictions from the response,
+Rollout reads the product again to verify all requested changes. If the
+result is uncertain, check Play before trying again.
 
 ### Purchase option regions
 
@@ -1084,7 +1086,9 @@ the shared subscription lock, preserves unrelated edits and requires a fresh
 preview if targeted values or the applicable regions version changed.
 Pause external edits during the final read and write. Rollout sends the
 changed fields directly to Play without automatic retries. Changes can take
-time to appear. If the result is uncertain, check Play before trying again.
+time to appear. If Play omits cleared payment restrictions from the
+response, Rollout reads the subscription again to verify all requested
+changes. If the result is uncertain, check Play before trying again.
 
 ### Base plan regions
 
