@@ -12,6 +12,7 @@ How to connect `rollout` to Partner Center, and what it can do there today.
 - [Images and trailers](#images-and-trailers)
 - [Packages](#packages)
 - [Gradual rollouts](#gradual-rollouts)
+- [Package flights](#package-flights)
 - [MSI and EXE apps](#msi-and-exe-apps)
 - [What each kind of app supports](#what-each-kind-of-app-supports)
 - [What the API cannot change](#what-the-api-cannot-change)
@@ -137,11 +138,14 @@ are missing, so a setup that only uses Google Play needs no changes.
 | `rollout microsoft rollout set` | `microsoft_update_rollout` | change the percentage of a running rollout |
 | `rollout microsoft rollout halt` | `microsoft_halt_rollout` | stop handing out the new packages |
 | `rollout microsoft rollout finalize` | `microsoft_finalize_rollout` | give the new packages to everybody |
+| `rollout microsoft flights` | `microsoft_flights` | package flights with their groups, rank and submissions |
+| `rollout microsoft flights create` | `microsoft_create_flight` | create a flight for groups of people |
+| `rollout microsoft flights delete` | `microsoft_delete_flight` | delete a flight |
 | `rollout microsoft submission status` | `microsoft_submission_status` | whether a submission is in certification, rejected or live, and why |
 
 These use the
 [submission API for packaged (MSIX) apps](https://learn.microsoft.com/en-us/windows/uwp/monetize/manage-app-submissions).
-Prices and package flights are not supported yet.
+Prices are not supported yet.
 
 Every command takes `--app` with the Store ID that `rollout microsoft apps`
 shows. There is no default app.
@@ -372,6 +376,47 @@ certification.
   packages would go out again. The preview names the ones that would stay, and
   the earlier packages that customers still get but the update does not hold.
 
+## Package flights
+
+A flight gives the people in chosen groups other packages than everybody else,
+for example a beta. Listings, prices and markets are the same for all.
+
+```bash
+rollout microsoft flights --app 9NBLGGH4R315
+rollout microsoft flights create --app 9NBLGGH4R315 --name Beta --group 1152921504606962205
+flight=43e448df-97c9-4a43-a0bc-2a445e736bcd
+rollout microsoft packages upload --app 9NBLGGH4R315 --flight $flight --file Contoso.msixbundle --replace-all
+rollout microsoft submission status --app 9NBLGGH4R315 --flight $flight
+```
+
+`packages`, `rollout` and `submission status` act on a flight when they get
+`--flight`, and on the app itself when they do not. An empty `--flight ""` is
+refused, so that an unset variable in a script cannot publish a beta to every
+customer.
+
+- **Groups come from Partner Center**, where they are called known user groups.
+  The API neither lists them nor changes who is in them, so copy the ID from
+  there.
+- **Name, groups and rank cannot be changed through the API** once the flight
+  exists. Use **Modify** in Partner Center.
+- **The highest flight wins.** People in several flights get the packages of the
+  highest-ranked one, even when a lower one has a higher version. A new flight
+  ranks highest unless you pass `--rank-above <flight>`.
+- **A flight replaces the app's own packages** for the people in it. Include a
+  package for every device the app supports.
+- **A flight goes through certification too**, and has one submission at a time,
+  separate from the app's.
+- **An upload takes one confirmation**, because it does not reach every customer.
+  `max_rollout_fraction` still applies, as it does to Google Play's testing
+  tracks.
+- **Deleting a flight cannot be undone**, and takes two confirmations once it was
+  published. People keep its packages until they are offered a higher version. A
+  submission in progress has to finish or be deleted in Partner Center first.
+  Deleting can take up to 30 minutes.
+
+To give a flight's packages to everybody, upload the same files without
+`--flight`.
+
 ## MSI and EXE apps
 
 Apps that install with an MSI or EXE file use the
@@ -482,6 +527,7 @@ again.
 | Removing a locale | Partner Center only | Partner Center only |
 | Packages | yes, uploaded from your computer | not yet |
 | Gradual rollouts | yes | not offered by the Store |
+| Package flights | yes | not offered by the Store |
 | Prices | not yet | not yet |
 
 ## What the API cannot change
@@ -502,6 +548,8 @@ For packaged apps:
   Both are kept as they are.
 - **Copying packages from a package flight** into the app. Upload the same file
   instead.
+- **The groups behind a package flight**, and the name, groups and rank of one
+  that exists.
 - **Apps with mandatory updates or Store-managed consumables.** The API refuses
   them with a 409.
 - **A submission after someone edits it in Partner Center.** The API no longer

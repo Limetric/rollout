@@ -62,7 +62,7 @@ func (r MicrosoftDetailsResult) tableRows() ([]json.RawMessage, []string) {
 }
 
 func runMicrosoftDetails(ctx context.Context, c *MicrosoftClient, args MicrosoftDetailsArgs) (MicrosoftDetailsResult, error) {
-	state, sub, err := c.readPublished(ctx, args.AppID)
+	state, sub, err := c.readPublished(ctx, args.AppID, "")
 	if err != nil {
 		return MicrosoftDetailsResult{}, toolError("details", err)
 	}
@@ -263,14 +263,14 @@ func runMicrosoftUpdateDetails(ctx context.Context, c *MicrosoftClient, args Mic
 	if len(edits.Properties) == 0 && len(args.ExcludeMarkets) == 0 && len(args.IncludeMarkets) == 0 {
 		return WriteResult{}, fmt.Errorf("nothing to change — pass at least one property")
 	}
-	base, err := c.writableBase(ctx, appID)
+	base, err := c.writableBase(ctx, microsoftScope{AppID: appID})
 	if err != nil {
 		return WriteResult{}, toolError(tool, err)
 	}
 	if edits.ExcludeMarkets, edits.IncludeMarkets, err = marketEdits(base.sub, args.ExcludeMarkets, args.IncludeMarkets); err != nil {
 		return WriteResult{}, err
 	}
-	return c.previewMicrosoftWrite(tool, appID, "Update the properties", base, edits, nil, false)
+	return c.previewMicrosoftWrite(tool, "Update the properties", base, edits, nil, false)
 }
 
 // --- CLI front-end ---

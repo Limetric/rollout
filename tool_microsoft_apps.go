@@ -10,13 +10,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// microsoftAppPage is one page of `GET applications`.
-type microsoftAppPage struct {
-	NextLink   string                 `json:"@nextLink"`
-	Value      []microsoftApplication `json:"value"`
-	TotalCount int                    `json:"totalCount"`
-}
-
 type microsoftApplication struct {
 	ID                  string                  `json:"id"`
 	PrimaryName         string                  `json:"primaryName"`
@@ -39,8 +32,8 @@ func (r *microsoftSubmissionRef) id() string {
 	return r.ID
 }
 
-func (c *MicrosoftClient) listApplications(ctx context.Context, query url.Values) (microsoftAppPage, error) {
-	var page microsoftAppPage
+func (c *MicrosoftClient) listApplications(ctx context.Context, query url.Values) (microsoftPage[microsoftApplication], error) {
+	var page microsoftPage[microsoftApplication]
 	err := c.do(ctx, http.MethodGet, "applications", query, nil, &page)
 	return page, err
 }
@@ -77,41 +70,15 @@ func (r MicrosoftAppsResult) completeness() string { return r.Message }
 // runMicrosoftApps walks the account's apps page by page.
 func runMicrosoftApps(ctx context.Context, c *MicrosoftClient, _ MicrosoftAppsArgs) (MicrosoftAppsResult, error) {
 	out := MicrosoftAppsResult{Apps: []MicrosoftAppInfo{}}
-	truncated, err := eachPage(func(token string) (string, bool, error) {
-		var query url.Values
-		if token != "" {
-			var err error
-			if query, err = url.ParseQuery(token); err != nil {
-				return "", false, fmt.Errorf("unreadable next-page link: %w", err)
-			}
-		}
-		page, err := c.listApplications(ctx, query)
-		if err != nil {
-			return "", false, err
-		}
-		for _, app := range page.Value {
-			out.Apps = append(out.Apps, MicrosoftAppInfo{
-				AppID:                 app.ID,
-				Name:                  app.PrimaryName,
-				PackageIdentityName:   app.PackageIdentityName,
-				PackageFamilyName:     app.PackageFamilyName,
-				PublishedSubmissionID: app.LastPublished.id(),
-				PendingSubmissionID:   app.Pending.id(),
-			})
-		}
-		if page.NextLink == "" {
-			return "", false, nil
-		}
-		// Only the link's query is used. The request always goes to the
-		// configured endpoint, whatever address the response names.
-		next, err := url.Parse(page.NextLink)
-		if err != nil {
-			return "", false, fmt.Errorf("unreadable next-page link: %w", err)
-		}
-		if next.RawQuery == "" || next.RawQuery == token {
-			return "", false, fmt.Errorf("the next-page link %q does not lead to another page", page.NextLink)
-		}
-		return next.RawQuery, true, nil
+	truncated, err := eachMicrosoftPage(ctx, c, "applications", func(app microsoftApplication) {
+		out.Apps = append(out.Apps, MicrosoftAppInfo{
+			AppID:                 app.ID,
+			Name:                  app.PrimaryName,
+			PackageIdentityName:   app.PackageIdentityName,
+			PackageFamilyName:     app.PackageFamilyName,
+			PublishedSubmissionID: app.LastPublished.id(),
+			PendingSubmissionID:   app.Pending.id(),
+		})
 	})
 	switch {
 	case isMicrosoftNotFound(err) && len(out.Apps) == 0:

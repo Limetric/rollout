@@ -69,6 +69,8 @@ type microsoftPackagesEdit struct {
 	// Spreads is whether customers get a package that they would not get today:
 	// a new one, or one whose rollout was halted.
 	Spreads bool `json:"spreads,omitempty"`
+	// FlightID is set for the packages of a flight.
+	FlightID string `json:"flight_id,omitempty"`
 }
 
 func (e *microsoftPackagesEdit) hasNew() bool {
@@ -77,7 +79,7 @@ func (e *microsoftPackagesEdit) hasNew() bool {
 
 // reachesEveryone tells whether the packages go to every customer at once.
 func (e *microsoftPackagesEdit) reachesEveryone() bool {
-	return e != nil && e.Spreads && e.Percentage == 0
+	return e != nil && e.Spreads && e.Percentage == 0 && e.FlightID == ""
 }
 
 // removes counts the packages of a submission that the edit leaves out.
@@ -229,6 +231,7 @@ func (e *microsoftPackagesEdit) apply(sub microsoftSubmission) error {
 
 // describe lists the new set of packages and who gets it.
 func (e *microsoftPackagesEdit) describe(before microsoftSubmission) []string {
+	scope := microsoftScope{FlightID: e.FlightID}
 	current := before.packages()
 	out := []string{"packages:"}
 	kept := map[int]bool{}
@@ -248,9 +251,9 @@ func (e *microsoftPackagesEdit) describe(before microsoftSubmission) []string {
 	switch {
 	case !e.Spreads:
 	case e.Percentage > 0:
-		out = append(out, fmt.Sprintf("who gets these packages: %s of the customers who have the app, picked at random. The app takes no other update until the rollout is finalized or halted", formatPercentage(e.Percentage)))
+		out = append(out, fmt.Sprintf("who gets these packages: %s of %s, picked at random. The %s takes no other update until the rollout is finalized or halted", formatPercentage(e.Percentage), scope.people(), scope.noun()))
 	default:
-		out = append(out, "who gets these packages: EVERY customer, at once")
+		out = append(out, "who gets these packages: "+scope.everybody()+", at once")
 	}
 	return out
 }
@@ -645,8 +648,8 @@ func (r microsoftRollout) stage() string {
 	return "unknown"
 }
 
-func (c *MicrosoftClient) packageRollout(ctx context.Context, appID, submissionID string) (microsoftRollout, error) {
+func (c *MicrosoftClient) packageRollout(ctx context.Context, scope microsoftScope, submissionID string) (microsoftRollout, error) {
 	var out microsoftRollout
-	err := c.do(ctx, http.MethodGet, microsoftSubmissionPath(appID, submissionID)+"/packagerollout", nil, nil, &out)
+	err := c.do(ctx, http.MethodGet, scope.submissionPath(submissionID)+"/packagerollout", nil, nil, &out)
 	return out, err
 }

@@ -22,7 +22,7 @@ Every app store lives in its own namespace: `rollout <platform> <command>` on
 the CLI, `<platform>_<tool>` over MCP. **Google Play is the complete platform
 today**; the Microsoft Store (`microsoft`) covers the listings, media and properties
 of packaged apps and of MSI and EXE apps, which have an API of their own, plus
-the packages and gradual rollouts of packaged apps.
+the packages, gradual rollouts and package flights of packaged apps.
 App Store Connect is the obvious next one, and the registry exists so it is a
 `platform_*.go` away. Shared infrastructure — `login`, `doctor`, `config`,
 `confirm`, `audit`, `mcp`, `version` — is unnamespaced but platform-aware
@@ -129,6 +129,9 @@ Microsoft Store provider:
 - `packages_microsoft.go` — what a package file's manifest says, the edit that
   replaces a submission's packages, and the rollout settings in it. A halted
   rollout blocks every other edit, because a new submission copies its packages.
+- `flights_microsoft.go` — `microsoftScope`: whose submissions are meant, the app's
+  or a flight's. A flight submission is held in memory with its packages under
+  the app's key, so both take the same edits.
 - `write_microsoft.go` — `create → edit → upload → read back → commit`, deleting
   its own draft on failure and reconciling a commit whose answer was lost.
 - `exe_microsoft.go` — the API for MSI and EXE apps. It reads their draft into

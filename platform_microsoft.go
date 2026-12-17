@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -30,6 +31,7 @@ var microsoftPlatform = registerPlatform(&Platform{
 		microsoftDetailsCmd,
 		microsoftPackagesCmd,
 		microsoftRolloutCmd,
+		microsoftFlightsCmd,
 		microsoftSubmissionCmd,
 		microsoftExeCmd,
 	},
@@ -47,6 +49,9 @@ var microsoftPlatform = registerPlatform(&Platform{
 // runMicrosoftRead builds the client, runs a read handler, and renders the
 // result.
 func runMicrosoftRead[A, R any](cmd *cobra.Command, args A, format string, handler func(context.Context, *MicrosoftClient, A) (R, error)) error {
+	if err := refuseEmptyFlight(cmd); err != nil {
+		return err
+	}
 	client, err := newMicrosoftClient(cmd.Context())
 	if err != nil {
 		return err
@@ -61,6 +66,9 @@ func runMicrosoftRead[A, R any](cmd *cobra.Command, args A, format string, handl
 // runMicrosoftWrite builds the client, runs a write handler, and prints the
 // result.
 func runMicrosoftWrite[A any](cmd *cobra.Command, args A, handler func(context.Context, *MicrosoftClient, A) (WriteResult, error)) error {
+	if err := refuseEmptyFlight(cmd); err != nil {
+		return err
+	}
 	client, err := newMicrosoftClient(cmd.Context())
 	if err != nil {
 		return err
@@ -76,6 +84,21 @@ func runMicrosoftWrite[A any](cmd *cobra.Command, args A, handler func(context.C
 // account usually holds several apps, and a write goes to certification.
 func addMicrosoftAppFlag(cmd *cobra.Command, dst *string) {
 	cmd.Flags().StringVar(dst, "app", "", "Store ID of the app, as `rollout microsoft apps` lists it")
+}
+
+// addMicrosoftFlightFlag registers --flight.
+func addMicrosoftFlightFlag(cmd *cobra.Command, dst *string) {
+	cmd.Flags().StringVar(dst, "flight", "", "ID of a package flight, as `rollout microsoft flights` lists it (default: the app's own packages)")
+}
+
+// refuseEmptyFlight rejects --flight "", which a script gets from a variable that
+// is not set. Taking it for no flight would turn an update for a few testers
+// into one for every customer.
+func refuseEmptyFlight(cmd *cobra.Command) error {
+	if f := cmd.Flags().Lookup("flight"); f != nil && f.Changed && strings.TrimSpace(f.Value.String()) == "" {
+		return errors.New("--flight is empty — pass the ID of a flight, or leave the flag out to act on the app itself")
+	}
+	return nil
 }
 
 // refuseEmptyFlags rejects --flag "". The handler cannot tell it from a flag

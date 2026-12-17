@@ -88,7 +88,7 @@ func (r MicrosoftTrailersResult) tableRows() ([]json.RawMessage, []string) {
 }
 
 func runMicrosoftTrailers(ctx context.Context, c *MicrosoftClient, args MicrosoftTrailersArgs) (MicrosoftTrailersResult, error) {
-	state, sub, err := c.readPublished(ctx, args.AppID)
+	state, sub, err := c.readPublished(ctx, args.AppID, "")
 	if err != nil {
 		return MicrosoftTrailersResult{}, toolError("trailers", err)
 	}
@@ -100,23 +100,23 @@ func runMicrosoftTrailers(ctx context.Context, c *MicrosoftClient, args Microsof
 }
 
 // trailerBase loads the app for a trailer write.
-func (c *MicrosoftClient) trailerBase(ctx context.Context, tool, appID string) (string, *microsoftBase, []microsoftTrailerItem, error) {
+func (c *MicrosoftClient) trailerBase(ctx context.Context, tool, appID string) (*microsoftBase, []microsoftTrailerItem, error) {
 	appID, err := resolveMicrosoftAppID(appID)
 	if err != nil {
-		return "", nil, nil, err
+		return nil, nil, err
 	}
-	base, err := c.writableBase(ctx, appID)
+	base, err := c.writableBase(ctx, microsoftScope{AppID: appID})
 	if err != nil {
-		return "", nil, nil, toolError(tool, err)
+		return nil, nil, toolError(tool, err)
 	}
 	if !base.app.AdvancedListing {
-		return "", nil, nil, errors.New("this app has no permission for trailers through the API (hasAdvancedListingPermission is false) — manage them in Partner Center")
+		return nil, nil, errors.New("this app has no permission for trailers through the API (hasAdvancedListingPermission is false) — manage them in Partner Center")
 	}
 	items := make([]microsoftTrailerItem, len(jsonList(base.sub["trailers"])))
 	for i := range items {
 		items[i].Keep = i + 1
 	}
-	return appID, base, items, nil
+	return base, items, nil
 }
 
 // MicrosoftUploadTrailerArgs adds or replaces a trailer.
@@ -141,7 +141,7 @@ func runMicrosoftUploadTrailer(ctx context.Context, c *MicrosoftClient, args Mic
 	if n := utf8.RuneCountInString(args.Title); n > maxMicrosoftTrailerTitle {
 		return WriteResult{}, fmt.Errorf("the trailer title is %d characters; the limit is %d", n, maxMicrosoftTrailerTitle)
 	}
-	appID, base, items, err := c.trailerBase(ctx, tool, args.AppID)
+	base, items, err := c.trailerBase(ctx, tool, args.AppID)
 	if err != nil {
 		return WriteResult{}, err
 	}
@@ -183,7 +183,7 @@ func runMicrosoftUploadTrailer(ctx context.Context, c *MicrosoftClient, args Mic
 			return WriteResult{}, fmt.Errorf("%q is already one of the app's trailers", args.Video)
 		}
 	}
-	return c.previewMicrosoftWrite(tool, appID, "Change the trailers", base, microsoftEdits{SetTrailers: true, Trailers: items}, nil, false)
+	return c.previewMicrosoftWrite(tool, "Change the trailers", base, microsoftEdits{SetTrailers: true, Trailers: items}, nil, false)
 }
 
 // MicrosoftReorderTrailersArgs changes the order of the trailers.
@@ -198,7 +198,7 @@ func runMicrosoftReorderTrailers(ctx context.Context, c *MicrosoftClient, args M
 	if args.Confirm != "" {
 		return applyConfirmed(ctx, c, tool, args.Confirm)
 	}
-	appID, base, items, err := c.trailerBase(ctx, tool, args.AppID)
+	base, items, err := c.trailerBase(ctx, tool, args.AppID)
 	if err != nil {
 		return WriteResult{}, err
 	}
@@ -208,7 +208,7 @@ func runMicrosoftReorderTrailers(ctx context.Context, c *MicrosoftClient, args M
 	for i, position := range args.Order {
 		items[i].Keep = position
 	}
-	return c.previewMicrosoftWrite(tool, appID, "Reorder the trailers", base, microsoftEdits{SetTrailers: true, Trailers: items}, nil, false)
+	return c.previewMicrosoftWrite(tool, "Reorder the trailers", base, microsoftEdits{SetTrailers: true, Trailers: items}, nil, false)
 }
 
 // MicrosoftDeleteTrailersArgs removes trailers.
@@ -226,7 +226,7 @@ func runMicrosoftDeleteTrailers(ctx context.Context, c *MicrosoftClient, args Mi
 	if len(args.Positions) == 0 {
 		return WriteResult{}, errors.New("no positions given — pass --position with the ones to remove, as `rollout microsoft trailers` lists them")
 	}
-	appID, base, items, err := c.trailerBase(ctx, tool, args.AppID)
+	base, items, err := c.trailerBase(ctx, tool, args.AppID)
 	if err != nil {
 		return WriteResult{}, err
 	}
@@ -236,7 +236,7 @@ func runMicrosoftDeleteTrailers(ctx context.Context, c *MicrosoftClient, args Mi
 	items = slices.DeleteFunc(items, func(item microsoftTrailerItem) bool {
 		return slices.Contains(args.Positions, item.Keep)
 	})
-	return c.previewMicrosoftWrite(tool, appID, "Remove trailers", base, microsoftEdits{SetTrailers: true, Trailers: items}, nil, true)
+	return c.previewMicrosoftWrite(tool, "Remove trailers", base, microsoftEdits{SetTrailers: true, Trailers: items}, nil, true)
 }
 
 // --- CLI front-end ---

@@ -27,11 +27,14 @@ func registerMicrosoftTools(ctx context.Context, reg *toolRegistrar) error {
 		"Read a packaged app's published properties: category, declarations, certification notes, visibility, market availability and publication timing.",
 		runMicrosoftDetails)
 	addTool(reg, client, "packages",
-		"List a packaged app's published packages with their position, version, architecture and device families.",
+		"List a packaged app's published packages, or those of a package flight, with their position, version, architecture and device families.",
 		runMicrosoftPackages)
 	addTool(reg, client, "rollout",
 		"Show whether a packaged app's newest packages are being rolled out gradually, and to what percentage of customers.",
 		runMicrosoftRollout)
+	addTool(reg, client, "flights",
+		"List a packaged app's package flights, which give people in chosen groups other packages, with their flight_id, groups, rank and submissions.",
+		runMicrosoftFlights)
 	addTool(reg, client, "submission_status",
 		"Show whether a submission is a draft, in certification, rejected, waiting for publication or live, with the errors and certification reports behind it.",
 		runMicrosoftSubmissionStatus)
@@ -65,7 +68,7 @@ func registerMicrosoftTools(ctx context.Context, reg *toolRegistrar) error {
 		runMicrosoftUpdateDetails)
 
 	addTool(reg, client, "upload_packages",
-		"Publish new packages of a packaged app, to every customer or to a percentage first. Published packages stay unless named in replace. Returns a preview and a confirm token; confirming sends a new submission to certification. Without a percentage it takes two confirmations.",
+		"Publish new packages of a packaged app, to every customer or to a percentage first, or only to the people in a package flight. Published packages stay unless named in replace. Returns a preview and a confirm token; confirming sends a new submission to certification. Reaching every customer takes two confirmations.",
 		runMicrosoftUploadPackages)
 	addTool(reg, client, "delete_packages",
 		"Stop offering published packages, by position. Returns a preview and a confirm token; confirming sends a new submission to certification.",
@@ -79,6 +82,12 @@ func registerMicrosoftTools(ctx context.Context, reg *toolRegistrar) error {
 	addTool(reg, client, "finalize_rollout",
 		"End a gradual rollout by giving the new packages to every customer, which cannot be undone. Returns a preview and a confirm token, and takes two confirmations.",
 		runMicrosoftFinalizeRollout)
+	addTool(reg, client, "create_flight",
+		"Create a package flight for groups of people. It holds nothing until upload_packages is called with its flight_id. Its name, groups and rank cannot be changed through the API later. Returns a preview and a confirm token.",
+		runMicrosoftCreateFlight)
+	addTool(reg, client, "delete_flight",
+		"Delete a package flight, which cannot be undone. Returns a preview and a confirm token, and takes two confirmations for a flight that was published.",
+		runMicrosoftDeleteFlight)
 
 	addTool(reg, client, "exe_listing",
 		"Read the listing text in the draft of an MSI or EXE app, per locale. The published version cannot be read.",

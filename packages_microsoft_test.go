@@ -548,9 +548,9 @@ func TestMicrosoftRolloutChanges(t *testing.T) {
 		want    microsoftRollout
 	}{
 		{"grow", set(50), false, "from 10% to 50%", "updatepackagerolloutpercentage", microsoftRollout{true, 50, microsoftRolloutInProgress, "99"}},
-		{"shrink", set(5), false, "keep them", "updatepackagerolloutpercentage", microsoftRollout{true, 5, microsoftRolloutInProgress, "99"}},
+		{"shrink", set(5), false, "keeps them", "updatepackagerolloutpercentage", microsoftRollout{true, 5, microsoftRolloutInProgress, "99"}},
 		{"everybody who can", set(100), false, "still has to be finalized", "updatepackagerolloutpercentage", microsoftRollout{true, 100, microsoftRolloutInProgress, "99"}},
-		{"halt", halt, true, "KEEP them", "haltpackagerollout", microsoftRollout{true, 0, microsoftRolloutStopped, "99"}},
+		{"halt", halt, true, "KEEPS them", "haltpackagerollout", microsoftRollout{true, 0, microsoftRolloutStopped, "99"}},
 		{"finalize", finalize, true, "cannot be undone", "finalizepackagerollout", microsoftRollout{true, 100, microsoftRolloutComplete, "99"}},
 	}
 	for _, tc := range tests {
