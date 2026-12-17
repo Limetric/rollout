@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -75,9 +76,16 @@ type submissionFake struct {
 	// statuses are what the status endpoint reports after a commit, the last
 	// one repeating.
 	statuses []string
-	blocks   map[string][]byte
-	archive  map[string][]byte
-	advanced bool
+	// firstDraft is what the first submission of a flight starts with.
+	firstDraft microsoftSubmission
+	blocks     map[string][]byte
+	archive    map[string][]byte
+	advanced   bool
+	// flight, when set, is a flight of the app. The submissions above are then
+	// the flight's, and those of the app are out of reach.
+	flight *microsoftFlight
+	// otherFlights are the rest of the app's flights.
+	otherFlights []microsoftFlight
 	// identity is the app's package identity name, when a test needs one.
 	identity string
 }
@@ -132,6 +140,12 @@ func (f *submissionFake) copyOf(sub microsoftSubmission) microsoftSubmission {
 }
 
 func (f *submissionFake) respond(w http.ResponseWriter, v any) {
+	if sub, ok := v.(microsoftSubmission); ok && f.flight != nil {
+		out := maps.Clone(sub)
+		out[microsoftFlightPackagesKey] = out[microsoftPackagesKey]
+		delete(out, microsoftPackagesKey)
+		v = out
+	}
 	data, err := json.Marshal(v)
 	if err != nil {
 		f.t.Error(err)
@@ -149,6 +163,13 @@ func (f *submissionFake) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	if f.intercept != nil && f.intercept(w, r, call) {
 		return
+	}
+	if f.flight != nil {
+		var served bool
+		if path, served = f.serveFlights(w, r, path); served {
+			return
+		}
+		call = r.Method + " " + path
 	}
 	draftID := f.draft.text("id")
 	switch {
@@ -176,6 +197,9 @@ func (f *submissionFake) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.draft = f.copyOf(f.published)
+		if f.published == nil {
+			f.draft = f.copyOf(f.firstDraft)
+		}
 		f.draft["id"], f.draft["status"] = "200", microsoftPendingCommit
 		f.draft["fileUploadUrl"] = "https://storage.example/container/upload.zip?" + testSignature
 		// A clone's files get new IDs, as far as anyone has promised.
@@ -195,6 +219,15 @@ func (f *submissionFake) serve(w http.ResponseWriter, r *http.Request) {
 	case call == "PUT /submissions/200":
 		data, _ := io.ReadAll(r.Body)
 		next := decodeSubmission(f.t, string(data))
+		if f.flight != nil {
+			for key := range next {
+				if key != microsoftFlightPackagesKey && (key == microsoftPackagesKey || !slices.Contains(microsoftFlightKeys, key)) {
+					f.t.Errorf("the update of a flight sends %s", key)
+				}
+			}
+			next[microsoftPackagesKey] = next[microsoftFlightPackagesKey]
+			delete(next, microsoftFlightPackagesKey)
+		}
 		for _, key := range []string{"id", "status", "fileUploadUrl"} {
 			if _, sent := next[key]; sent {
 				f.t.Errorf("the update sends %s, which is not part of the request", key)

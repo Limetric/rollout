@@ -30,7 +30,7 @@ func (r MicrosoftImagesResult) tableRows() ([]json.RawMessage, []string) {
 }
 
 func runMicrosoftImages(ctx context.Context, c *MicrosoftClient, args MicrosoftImagesArgs) (MicrosoftImagesResult, error) {
-	state, sub, err := c.readPublished(ctx, args.AppID)
+	state, sub, err := c.readPublished(ctx, args.AppID, "")
 	if err != nil {
 		return MicrosoftImagesResult{}, toolError("images", err)
 	}

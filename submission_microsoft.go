@@ -60,10 +60,6 @@ func (c *MicrosoftClient) getApplication(ctx context.Context, appID string) (mic
 	return app, err
 }
 
-func microsoftSubmissionPath(appID, submissionID string) string {
-	return "applications/" + appID + "/submissions/" + submissionID
-}
-
 // submissionCall sends a request whose response is a whole submission.
 func (c *MicrosoftClient) submissionCall(ctx context.Context, method, path string, body any) (microsoftSubmission, error) {
 	var raw json.RawMessage
@@ -77,11 +73,15 @@ func (c *MicrosoftClient) submissionCall(ctx context.Context, method, path strin
 	if err != nil {
 		return nil, fmt.Errorf("decode the submission: %w", err)
 	}
+	if packages, ok := sub[microsoftFlightPackagesKey]; ok {
+		sub[microsoftPackagesKey] = packages
+		delete(sub, microsoftFlightPackagesKey)
+	}
 	return sub, nil
 }
 
-func (c *MicrosoftClient) getSubmission(ctx context.Context, appID, submissionID string) (microsoftSubmission, error) {
-	return c.submissionCall(ctx, http.MethodGet, microsoftSubmissionPath(appID, submissionID), nil)
+func (c *MicrosoftClient) getSubmission(ctx context.Context, scope microsoftScope, submissionID string) (microsoftSubmission, error) {
+	return c.submissionCall(ctx, http.MethodGet, scope.submissionPath(submissionID), nil)
 }
 
 // decodeMicrosoftSubmission keeps numbers as written, so that sending a
@@ -352,9 +352,9 @@ type MicrosoftCertificationReport struct {
 	ReportURL string `json:"reportUrl"`
 }
 
-func (c *MicrosoftClient) submissionStatus(ctx context.Context, appID, submissionID string) (microsoftSubmissionStatus, error) {
+func (c *MicrosoftClient) submissionStatus(ctx context.Context, scope microsoftScope, submissionID string) (microsoftSubmissionStatus, error) {
 	var status microsoftSubmissionStatus
-	err := c.do(ctx, http.MethodGet, microsoftSubmissionPath(appID, submissionID)+"/status", nil, nil, &status)
+	err := c.do(ctx, http.MethodGet, scope.submissionPath(submissionID)+"/status", nil, nil, &status)
 	return status, err
 }
 
@@ -407,8 +407,9 @@ type MicrosoftPendingSubmission struct {
 
 // MicrosoftAppState says which submission a read describes.
 type MicrosoftAppState struct {
-	AppID                 string                      `json:"app_id"`
-	Name                  string                      `json:"name"`
+	AppID string `json:"app_id"`
+	Name  string `json:"name"`
+	MicrosoftFlightRef
 	PublishedSubmissionID string                      `json:"published_submission_id,omitempty"`
 	Pending               *MicrosoftPendingSubmission `json:"pending_submission,omitempty"`
 	// Message says why there is nothing to show.
@@ -426,29 +427,30 @@ func (s MicrosoftAppState) completeness() string {
 }
 
 // readPublished loads the published submission for a read. The submission is
-// nil, with a message in the state, for an app that was never published.
-func (c *MicrosoftClient) readPublished(ctx context.Context, appID string) (MicrosoftAppState, microsoftSubmission, error) {
-	appID, err := resolveMicrosoftAppID(appID)
+// nil, with a message in the state, for an app that was never published. Without
+// a flight ID it is the app's own submission.
+func (c *MicrosoftClient) readPublished(ctx context.Context, appID string, flightID microsoftFlightID) (MicrosoftAppState, microsoftSubmission, error) {
+	scope, err := resolveMicrosoftScope(appID, flightID)
 	if err != nil {
 		return MicrosoftAppState{}, nil, err
 	}
-	app, err := c.getApplication(ctx, appID)
+	product, err := c.getProduct(ctx, scope)
 	if err != nil {
 		return MicrosoftAppState{}, nil, err
 	}
-	state := MicrosoftAppState{AppID: appID, Name: app.PrimaryName, PublishedSubmissionID: app.LastPublished.id()}
-	if id := app.Pending.id(); id != "" {
-		status, err := c.submissionStatus(ctx, appID, id)
+	state := MicrosoftAppState{AppID: scope.AppID, Name: product.app.PrimaryName, MicrosoftFlightRef: product.flightRef(), PublishedSubmissionID: product.publishedID()}
+	if id := product.pendingID(); id != "" {
+		status, err := c.submissionStatus(ctx, scope, id)
 		if err != nil {
 			return state, nil, fmt.Errorf("read the status of submission %s: %w", id, err)
 		}
 		state.Pending = &MicrosoftPendingSubmission{SubmissionID: id, Status: status.Status, Stage: microsoftStage(status.Status)}
 	}
 	if state.PublishedSubmissionID == "" {
-		state.Message = "this app has no published version yet"
+		state.Message = "this " + scope.noun() + " has no published version yet"
 		return state, nil, nil
 	}
-	sub, err := c.getSubmission(ctx, appID, state.PublishedSubmissionID)
+	sub, err := c.getSubmission(ctx, scope, state.PublishedSubmissionID)
 	if err != nil {
 		return state, nil, fmt.Errorf("read published submission %s: %w", state.PublishedSubmissionID, err)
 	}
@@ -457,7 +459,7 @@ func (c *MicrosoftClient) readPublished(ctx context.Context, appID string) (Micr
 
 // microsoftBase is the published state a write starts from.
 type microsoftBase struct {
-	app microsoftApplication
+	microsoftProduct
 	sub microsoftSubmission
 	// halted holds the positions of the packages whose rollout was halted. They
 	// are still part of the submission, but customers do not get them.
@@ -467,60 +469,80 @@ type microsoftBase struct {
 	replaced []MicrosoftPackage
 }
 
-// writableBase loads the published submission and refuses an app that cannot
-// take a new one.
-func (c *MicrosoftClient) writableBase(ctx context.Context, appID string) (*microsoftBase, error) {
-	app, err := c.getApplication(ctx, appID)
+// writableBase loads the published submission and refuses an app or flight that
+// cannot take a new one.
+func (c *MicrosoftClient) writableBase(ctx context.Context, scope microsoftScope) (*microsoftBase, error) {
+	product, err := c.getProduct(ctx, scope)
 	if err != nil {
 		return nil, err
 	}
-	if id := app.Pending.id(); id != "" {
+	if id := product.pendingID(); id != "" {
 		status := "in progress"
-		if s, err := c.submissionStatus(ctx, appID, id); err == nil && s.Status != "" {
+		if s, err := c.submissionStatus(ctx, scope, id); err == nil && s.Status != "" {
 			status = "in progress (" + s.Status + ")"
 		}
-		return nil, fmt.Errorf("submission %s is already %s, and an app can have only one — wait for it to finish, or delete it in Partner Center", id, status)
+		return nil, fmt.Errorf("submission %s is already %s, and the %s can have only one — wait for it to finish, or delete it in Partner Center", id, status, scope.noun())
 	}
-	if app.LastPublished.id() == "" {
+	published := product.publishedID()
+	if err := c.loadAudience(ctx, &product); err != nil {
+		return nil, err
+	}
+	if published == "" && scope.FlightID != "" {
+		// A new flight starts empty, and its first submission goes through the
+		// API like any other.
+		return &microsoftBase{microsoftProduct: product, sub: microsoftSubmission{"targetPublishMode": "Immediate"}}, nil
+	}
+	if published == "" {
 		return nil, errors.New("this app has no published version to update — complete its first submission in Partner Center")
 	}
-	sub, err := c.getSubmission(ctx, appID, app.LastPublished.id())
+	sub, err := c.getSubmission(ctx, scope, published)
 	if err != nil {
-		return nil, fmt.Errorf("read published submission %s: %w", app.LastPublished.id(), err)
+		return nil, fmt.Errorf("read published submission %s: %w", published, err)
 	}
-	if len(sub.locales()) == 0 {
-		return nil, fmt.Errorf("published submission %s came back without listings — refusing to build an update on it", app.LastPublished.id())
+	if scope.FlightID == "" {
+		if err := sub.requireComplete(published); err != nil {
+			return nil, err
+		}
 	}
-	// An update has to send the price along. The API reports the current kind of
-	// Partner Center pricing as "Base", refuses that value in an update, and
-	// makes the app free when it is missing, so there is no safe way through:
-	// https://github.com/microsoft/msstore-cli/issues/195
-	if price := jsonText(jsonObject(sub["pricing"])["priceId"]); price == "" || price == "Base" {
-		return nil, errors.New("the app's price was set with Partner Center's current pricing, which the API can neither read nor keep — any update through it would be refused or change the price, so make this change in Partner Center")
-	}
-	base := &microsoftBase{app: app, sub: sub}
+	base := &microsoftBase{microsoftProduct: product, sub: sub}
 	switch stage := sub.rollout().stage(); stage {
 	case "none", "finalized":
 	case "halted":
-		if base.halted, base.replaced, err = c.haltedPackages(ctx, appID, sub); err != nil {
+		if base.halted, base.replaced, err = c.haltedPackages(ctx, scope, sub); err != nil {
 			return nil, err
 		}
 	case "in_progress":
-		return nil, fmt.Errorf("a gradual package rollout is in progress, and the app takes no update until it is over — `rollout microsoft rollout finalize --app %s` gives the new packages to everybody, and `rollout microsoft rollout halt --app %s` stops handing them out", appID, appID)
+		return nil, fmt.Errorf("a gradual package rollout is in progress, and the %s takes no update until it is over — `rollout microsoft rollout finalize %s` gives the new packages to everybody, and `rollout microsoft rollout halt %s` stops handing them out", scope.noun(), scope.flags(), scope.flags())
 	default:
 		return nil, fmt.Errorf("the published submission has a gradual package rollout in the state %q, which an update would cut short — look at it in Partner Center first", sub.rollout().Status)
 	}
 	return base, nil
 }
 
+// requireComplete refuses an app submission that an update cannot be built on.
+// A flight's has neither listings nor a price.
+func (s microsoftSubmission) requireComplete(id string) error {
+	if len(s.locales()) == 0 {
+		return fmt.Errorf("published submission %s came back without listings — refusing to build an update on it", id)
+	}
+	// An update has to send the price along. The API reports the current kind of
+	// Partner Center pricing as "Base", refuses that value in an update, and
+	// makes the app free when it is missing, so there is no safe way through:
+	// https://github.com/microsoft/msstore-cli/issues/195
+	if price := jsonText(jsonObject(s["pricing"])["priceId"]); price == "" || price == "Base" {
+		return errors.New("the app's price was set with Partner Center's current pricing, which the API can neither read nor keep — any update through it would be refused or change the price, so make this change in Partner Center")
+	}
+	return nil
+}
+
 // haltedPackages compares a halted rollout with the submission before it. It
 // finds the positions of the packages that the rollout brought, and the earlier
 // packages that it left out.
-func (c *MicrosoftClient) haltedPackages(ctx context.Context, appID string, sub microsoftSubmission) (halted []int, replaced []MicrosoftPackage, err error) {
+func (c *MicrosoftClient) haltedPackages(ctx context.Context, scope microsoftScope, sub microsoftSubmission) (halted []int, replaced []MicrosoftPackage, err error) {
 	fallback := sub.rollout().Fallback
 	var before []MicrosoftPackage
 	if fallback != "" && fallback != "0" {
-		earlier, err := c.getSubmission(ctx, appID, fallback)
+		earlier, err := c.getSubmission(ctx, scope, fallback)
 		if err != nil {
 			return nil, nil, fmt.Errorf("read submission %s, which customers get since the last package rollout was halted: %w", fallback, err)
 		}
@@ -578,7 +600,15 @@ func (s microsoftSubmission) marketCodes() (excluded, ownPrice []string) {
 	return excluded, ownPrice
 }
 
-// describeEffects says who will see a submission, and when.
+// describeEffects says who will see the submission after it was edited, and when.
+func (b *microsoftBase) describeEffects(after microsoftSubmission, now time.Time) string {
+	if b.FlightID == "" {
+		return after.describeEffects(now)
+	}
+	return fmt.Sprintf("Audience: %s\nPublication: %s", b.audience(), after.publication(now))
+}
+
+// describeEffects is for an app submission, which says where it is sold.
 func (s microsoftSubmission) describeEffects(now time.Time) string {
 	excluded, ownPrice := s.marketCodes()
 	markets := "every market"
@@ -590,7 +620,11 @@ func (s microsoftSubmission) describeEffects(now time.Time) string {
 	} else if len(excluded) > 0 {
 		markets = "every market except " + strings.Join(excluded, ", ")
 	}
+	return fmt.Sprintf("Markets: %s\nVisibility: %s\nPublication: %s", markets, s.text("visibility"), s.publication(now))
+}
 
+// publication says when a submission goes live.
+func (s microsoftSubmission) publication(now time.Time) string {
 	timing := "goes live as soon as it passes certification"
 	switch mode := s.text("targetPublishMode"); mode {
 	case "Immediate":
@@ -604,5 +638,5 @@ func (s microsoftSubmission) describeEffects(now time.Time) string {
 	default:
 		timing = fmt.Sprintf("goes live according to publish mode %q", mode)
 	}
-	return fmt.Sprintf("Markets: %s\nVisibility: %s\nPublication: %s", markets, s.text("visibility"), timing)
+	return timing
 }

@@ -30,6 +30,7 @@ var microsoftPlatform = registerPlatform(&Platform{
 		microsoftDetailsCmd,
 		microsoftPackagesCmd,
 		microsoftRolloutCmd,
+		microsoftFlightsCmd,
 		microsoftSubmissionCmd,
 		microsoftExeCmd,
 	},
@@ -75,7 +76,12 @@ func runMicrosoftWrite[A any](cmd *cobra.Command, args A, handler func(context.C
 // addMicrosoftAppFlag registers --app. There is no configured default: an
 // account usually holds several apps, and a write goes to certification.
 func addMicrosoftAppFlag(cmd *cobra.Command, dst *string) {
-	cmd.Flags().StringVar(dst, "app", "", "Store ID of the app, as `rollout microsoft apps` lists it")
+	cmd.Flags().StringVar(dst, "app", "", "Store ID of the app, as rollout microsoft apps lists it")
+}
+
+// addMicrosoftFlightFlag registers --flight.
+func addMicrosoftFlightFlag(cmd *cobra.Command, dst *microsoftFlightID) {
+	cmd.Flags().Var(dst, "flight", "ID of a package flight, as rollout microsoft flights lists it (default: the app's own packages)")
 }
 
 // refuseEmptyFlags rejects --flag "". The handler cannot tell it from a flag

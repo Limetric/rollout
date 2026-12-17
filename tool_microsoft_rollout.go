@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/spf13/cobra"
 )
@@ -39,13 +40,15 @@ func (r microsoftRollout) describe() MicrosoftRolloutState {
 
 // MicrosoftRolloutArgs reads the rollout of an app.
 type MicrosoftRolloutArgs struct {
-	AppID string `json:"app_id" jsonschema:"the Store ID of the app, such as 9NBLGGH4R315"`
+	AppID    string            `json:"app_id" jsonschema:"the Store ID of the app, such as 9NBLGGH4R315"`
+	FlightID microsoftFlightID `json:"flight_id,omitempty" jsonschema:"the ID of a package flight, to act on its packages instead of the app's own"`
 }
 
 // MicrosoftRolloutResult is the rollout of the published submission.
 type MicrosoftRolloutResult struct {
-	AppID        string `json:"app_id"`
-	Name         string `json:"name"`
+	AppID string `json:"app_id"`
+	Name  string `json:"name"`
+	MicrosoftFlightRef
 	SubmissionID string `json:"submission_id,omitempty"`
 	MicrosoftRolloutState
 	Message string `json:"message,omitempty"`
@@ -58,49 +61,51 @@ func (r MicrosoftRolloutResult) tableRows() ([]json.RawMessage, []string) {
 func (r MicrosoftRolloutResult) completeness() string { return r.Message }
 
 func runMicrosoftRollout(ctx context.Context, c *MicrosoftClient, args MicrosoftRolloutArgs) (MicrosoftRolloutResult, error) {
-	appID, err := resolveMicrosoftAppID(args.AppID)
+	scope, err := resolveMicrosoftScope(args.AppID, args.FlightID)
 	if err != nil {
 		return MicrosoftRolloutResult{}, err
 	}
-	app, rollout, err := c.publishedRollout(ctx, appID)
+	product, rollout, err := c.publishedRollout(ctx, scope)
 	if err != nil {
 		return MicrosoftRolloutResult{}, toolError("rollout", err)
 	}
-	out := MicrosoftRolloutResult{AppID: appID, Name: app.PrimaryName, SubmissionID: app.LastPublished.id(), MicrosoftRolloutState: rollout.describe()}
+	out := MicrosoftRolloutResult{AppID: scope.AppID, Name: product.app.PrimaryName, MicrosoftFlightRef: product.flightRef(), SubmissionID: product.publishedID(), MicrosoftRolloutState: rollout.describe()}
 	switch out.Stage {
 	case "none":
-		out.Message = "the published packages are not rolled out gradually: every customer gets them"
+		out.Message = "the published packages are not rolled out gradually: " + strings.ToLower(scope.everybody()) + " gets them"
 		if out.SubmissionID == "" {
-			out.Message = "this app has no published version yet"
+			out.Message = "this " + scope.noun() + " has no published version yet"
 		}
 	case "in_progress":
-		out.Message = "the app takes no other update until the rollout is finalized or halted"
+		out.Message = "the " + scope.noun() + " takes no other update until the rollout is finalized or halted"
 	case "halted":
-		out.Message = "customers get the packages of the fallback submission; publish fixed packages before any other update"
+		out.Message = scope.people() + " get the packages of the fallback submission; publish fixed packages before any other update"
 	}
 	return out, nil
 }
 
-// publishedRollout reads the rollout of the published submission. An app without
-// one has none.
-func (c *MicrosoftClient) publishedRollout(ctx context.Context, appID string) (microsoftApplication, microsoftRollout, error) {
-	app, err := c.getApplication(ctx, appID)
-	if err != nil || app.LastPublished.id() == "" {
-		return app, microsoftRollout{}, err
+// publishedRollout reads the rollout of the published submission. An app or
+// flight without one has none.
+func (c *MicrosoftClient) publishedRollout(ctx context.Context, scope microsoftScope) (microsoftProduct, microsoftRollout, error) {
+	product, err := c.getProduct(ctx, scope)
+	if err != nil || product.publishedID() == "" {
+		return product, microsoftRollout{}, err
 	}
-	rollout, err := c.packageRollout(ctx, appID, app.LastPublished.id())
+	rollout, err := c.packageRollout(ctx, scope, product.publishedID())
 	if err != nil {
-		return app, rollout, fmt.Errorf("read the package rollout of submission %s: %w", app.LastPublished.id(), err)
+		return product, rollout, fmt.Errorf("read the package rollout of submission %s: %w", product.publishedID(), err)
 	}
-	return app, rollout, nil
+	return product, rollout, nil
 }
 
 // microsoftRolloutPayload is a staged change to a rollout, with the state the
 // preview described.
 type microsoftRolloutPayload struct {
 	microsoftAccount
-	AppID        string `json:"app_id"`
+	microsoftScope
 	SubmissionID string `json:"submission_id"`
+	// Flights are all of the app's, for the rollout of one of them.
+	Flights []microsoftFlight `json:"flights,omitempty"`
 	// Action is set, halt or finalize.
 	Action     string           `json:"action"`
 	Percentage float64          `json:"percentage,omitempty"`
@@ -120,51 +125,57 @@ func (p microsoftRolloutPayload) done(now microsoftRollout) bool {
 }
 
 // changeRollout previews one change to the running rollout.
-func (c *MicrosoftClient) changeRollout(ctx context.Context, tool, appID, action string, percentage float64) (WriteResult, error) {
-	appID, err := resolveMicrosoftAppID(appID)
+func (c *MicrosoftClient) changeRollout(ctx context.Context, tool, appID string, flightID microsoftFlightID, action string, percentage float64) (WriteResult, error) {
+	scope, err := resolveMicrosoftScope(appID, flightID)
 	if err != nil {
 		return WriteResult{}, err
 	}
-	app, rollout, err := c.publishedRollout(ctx, appID)
+	product, rollout, err := c.publishedRollout(ctx, scope)
 	if err != nil {
 		return WriteResult{}, toolError(tool, err)
 	}
 	if err := rollout.requireRunning(); err != nil {
 		return WriteResult{}, toolError(tool, err)
 	}
+	if err := c.loadAudience(ctx, &product); err != nil {
+		return WriteResult{}, toolError(tool, err)
+	}
 	payload := microsoftRolloutPayload{
-		microsoftAccount: c.account(), AppID: appID, SubmissionID: app.LastPublished.id(),
-		Action: action, Percentage: percentage, Before: rollout,
+		microsoftAccount: c.account(), microsoftScope: scope, SubmissionID: product.publishedID(),
+		Flights: product.flights, Action: action, Percentage: percentage, Before: rollout,
 	}
 	if payload.done(rollout) {
 		return WriteResult{Detail: fmt.Sprintf("the rollout is already at %s — nothing to do", formatPercentage(percentage))}, nil
 	}
 
 	staged := pendingWrite{
-		Platform: microsoftPlatformName, Tool: tool, PackageName: appID, Dispatch: dispatchMicrosoftRollout,
+		Platform: microsoftPlatformName, Tool: tool, PackageName: scope.AppID, Dispatch: dispatchMicrosoftRollout,
 		ApplyNote: "Confirming changes the published submission directly. It takes effect without certification.",
 	}
 	now := formatPercentage(rollout.Percentage)
 	var effect string
 	switch action {
 	case "halt":
-		effect = fmt.Sprintf("Halt the rollout of %s at %s.\n  Nobody else gets the new packages. Customers who have them KEEP them, and get a fix only with a later version.\n  A halted rollout cannot be resumed: the next update has to bring packages.", app.PrimaryName, now)
+		effect = fmt.Sprintf("Halt the rollout of %s at %s.\n  Nobody else gets the new packages. Whoever has them KEEPS them, and gets a fix only with a later version.\n  A halted rollout cannot be resumed: the next update has to bring packages.", product.name(), now)
 		staged.RequiresDouble = true
 	case "finalize":
-		effect = fmt.Sprintf("Finalize the rollout of %s, now at %s.\n  EVERY customer gets the new packages, also on versions of Windows without gradual rollouts. This cannot be undone.", app.PrimaryName, now)
+		effect = fmt.Sprintf("Finalize the rollout of %s, now at %s.\n  %s gets the new packages, also on versions of Windows without gradual rollouts. This cannot be undone.", product.name(), now, scope.everybody())
 		staged.RequiresDouble = true
 		everybody := 1.0
 		staged.RolloutFraction = &everybody
 	default:
-		effect = fmt.Sprintf("Change the rollout of %s from %s to %s of the customers who have the app.", app.PrimaryName, now, formatPercentage(percentage))
+		effect = fmt.Sprintf("Change the rollout of %s from %s to %s of %s.", product.name(), now, formatPercentage(percentage), scope.people())
 		if percentage < rollout.Percentage {
-			effect += "\n  Customers who already have the new packages keep them."
+			effect += "\n  Whoever already has the new packages keeps them."
 		}
 		if percentage == 100 {
-			effect += "\n  The rollout still has to be finalized: until then, some versions of Windows get the old packages, and the app takes no other update."
+			effect += "\n  The rollout still has to be finalized: until then, some versions of Windows get the old packages, and the " + scope.noun() + " takes no other update."
 		}
 		fraction := percentage / 100
 		staged.RolloutFraction = &fraction
+	}
+	if scope.FlightID != "" {
+		effect += "\n  Audience: " + product.audience()
 	}
 	staged.Summary = effect + "\n  Submission: " + payload.SubmissionID
 	if staged.Payload, err = json.Marshal(payload); err != nil {
@@ -197,14 +208,20 @@ func (c *MicrosoftClient) applyRollout(ctx context.Context, payload microsoftRol
 	if err := c.checkAccount(payload.microsoftAccount); err != nil {
 		return nil, err
 	}
-	app, now, err := c.publishedRollout(ctx, payload.AppID)
+	product, now, err := c.publishedRollout(ctx, payload.microsoftScope)
 	if err != nil {
 		return nil, err
 	}
-	if app.LastPublished.id() != payload.SubmissionID || now != payload.Before {
+	if product.publishedID() != payload.SubmissionID || now != payload.Before {
 		return nil, errors.New("the rollout changed since the preview" + microsoftStale)
 	}
-	path := microsoftSubmissionPath(payload.AppID, payload.SubmissionID)
+	if err := c.loadAudience(ctx, &product); err != nil {
+		return nil, err
+	}
+	if err := product.checkAudience(payload.Flights); err != nil {
+		return nil, fmt.Errorf("%w%s", err, microsoftStale)
+	}
+	path := payload.submissionPath(payload.SubmissionID)
 	var query url.Values
 	switch payload.Action {
 	case "halt":
@@ -223,14 +240,14 @@ func (c *MicrosoftClient) applyRollout(ctx context.Context, payload microsoftRol
 		return outcome, fmt.Errorf("change the rollout: %w — nothing was changed", err)
 	}
 	// Whether it worked is read back, also when the answer got lost.
-	check := fmt.Sprintf("see `rollout microsoft rollout --app %s`", payload.AppID)
+	check := fmt.Sprintf("see `rollout microsoft rollout %s`", payload.flags())
 	saved, readErr := c.awaitRollout(context.WithoutCancel(ctx), payload)
 	switch {
 	case readErr == nil && payload.done(saved):
 		outcome.Detail = map[string]string{
 			"set":      "The rollout is now at " + formatPercentage(saved.Percentage) + ".",
 			"halt":     "The rollout is halted: nobody else gets the new packages.",
-			"finalize": "The rollout is finalized: every customer gets the new packages.",
+			"finalize": "The rollout is finalized: " + strings.ToLower(payload.everybody()) + " gets the new packages.",
 		}[payload.Action]
 		return outcome, nil
 	case err != nil:
@@ -250,7 +267,7 @@ func (c *MicrosoftClient) awaitRollout(ctx context.Context, payload microsoftRol
 		if attempt > 0 && !sleepFor(ctx, microsoftPollInterval) {
 			break
 		}
-		now, err = c.packageRollout(ctx, payload.AppID, payload.SubmissionID)
+		now, err = c.packageRollout(ctx, payload.microsoftScope, payload.SubmissionID)
 		if err == nil && payload.done(now) {
 			break
 		}
@@ -260,9 +277,10 @@ func (c *MicrosoftClient) awaitRollout(ctx context.Context, payload microsoftRol
 
 // MicrosoftUpdateRolloutArgs changes how many customers get the new packages.
 type MicrosoftUpdateRolloutArgs struct {
-	AppID      string  `json:"app_id" jsonschema:"the Store ID of the app, such as 9NBLGGH4R315"`
-	Percentage float64 `json:"percentage" jsonschema:"the percentage of existing customers who get the new packages, from 1 to 100"`
-	Confirm    string  `json:"confirm,omitempty" jsonschema:"a confirm token returned by a previous preview call; omit to preview"`
+	AppID      string            `json:"app_id" jsonschema:"the Store ID of the app, such as 9NBLGGH4R315"`
+	FlightID   microsoftFlightID `json:"flight_id,omitempty" jsonschema:"the ID of a package flight, to act on its packages instead of the app's own"`
+	Percentage float64           `json:"percentage" jsonschema:"the percentage of people with the app who get the new packages, from 1 to 100"`
+	Confirm    string            `json:"confirm,omitempty" jsonschema:"a confirm token returned by a previous preview call; omit to preview"`
 }
 
 func runMicrosoftUpdateRollout(ctx context.Context, c *MicrosoftClient, args MicrosoftUpdateRolloutArgs) (WriteResult, error) {
@@ -273,13 +291,14 @@ func runMicrosoftUpdateRollout(ctx context.Context, c *MicrosoftClient, args Mic
 	if err := checkPercentage(args.Percentage); err != nil {
 		return WriteResult{}, err
 	}
-	return c.changeRollout(ctx, tool, args.AppID, "set", args.Percentage)
+	return c.changeRollout(ctx, tool, args.AppID, args.FlightID, "set", args.Percentage)
 }
 
 // MicrosoftEndRolloutArgs halts or finalizes a rollout.
 type MicrosoftEndRolloutArgs struct {
-	AppID   string `json:"app_id" jsonschema:"the Store ID of the app, such as 9NBLGGH4R315"`
-	Confirm string `json:"confirm,omitempty" jsonschema:"a confirm token returned by a previous preview call; omit to preview"`
+	AppID    string            `json:"app_id" jsonschema:"the Store ID of the app, such as 9NBLGGH4R315"`
+	FlightID microsoftFlightID `json:"flight_id,omitempty" jsonschema:"the ID of a package flight, to act on its packages instead of the app's own"`
+	Confirm  string            `json:"confirm,omitempty" jsonschema:"a confirm token returned by a previous preview call; omit to preview"`
 }
 
 func runMicrosoftHaltRollout(ctx context.Context, c *MicrosoftClient, args MicrosoftEndRolloutArgs) (WriteResult, error) {
@@ -287,7 +306,7 @@ func runMicrosoftHaltRollout(ctx context.Context, c *MicrosoftClient, args Micro
 	if args.Confirm != "" {
 		return applyConfirmed(ctx, c, tool, args.Confirm)
 	}
-	return c.changeRollout(ctx, tool, args.AppID, "halt", 0)
+	return c.changeRollout(ctx, tool, args.AppID, args.FlightID, "halt", 0)
 }
 
 func runMicrosoftFinalizeRollout(ctx context.Context, c *MicrosoftClient, args MicrosoftEndRolloutArgs) (WriteResult, error) {
@@ -295,7 +314,7 @@ func runMicrosoftFinalizeRollout(ctx context.Context, c *MicrosoftClient, args M
 	if args.Confirm != "" {
 		return applyConfirmed(ctx, c, tool, args.Confirm)
 	}
-	return c.changeRollout(ctx, tool, args.AppID, "finalize", 0)
+	return c.changeRollout(ctx, tool, args.AppID, args.FlightID, "finalize", 0)
 }
 
 // --- CLI front-end ---
@@ -341,7 +360,7 @@ var microsoftHaltRolloutCmd = &cobra.Command{
 
 var microsoftFinalizeRolloutCmd = &cobra.Command{
 	Use:         "finalize",
-	Short:       "Give the new packages to every customer (previews first; takes two confirmations)",
+	Short:       "Give the new packages to everybody (previews first; takes two confirmations)",
 	Annotations: mcpTool("finalize_rollout"),
 	Args:        cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
@@ -351,10 +370,12 @@ var microsoftFinalizeRolloutCmd = &cobra.Command{
 
 func init() {
 	addMicrosoftAppFlag(microsoftRolloutCmd, &microsoftRolloutArgs.AppID)
+	addMicrosoftFlightFlag(microsoftRolloutCmd, &microsoftRolloutArgs.FlightID)
 	addFormatFlag(microsoftRolloutCmd, &microsoftRolloutFormat)
 
 	addMicrosoftAppFlag(microsoftUpdateRolloutCmd, &microsoftUpdateRolloutArgs.AppID)
-	microsoftUpdateRolloutCmd.Flags().Float64Var(&microsoftUpdateRolloutArgs.Percentage, "percentage", 0, "share of existing customers who get the new packages, from 1 to 100")
+	addMicrosoftFlightFlag(microsoftUpdateRolloutCmd, &microsoftUpdateRolloutArgs.FlightID)
+	microsoftUpdateRolloutCmd.Flags().Float64Var(&microsoftUpdateRolloutArgs.Percentage, "percentage", 0, "share of the people with the app who get the new packages, from 1 to 100")
 	addConfirmFlag(microsoftUpdateRolloutCmd, &microsoftUpdateRolloutArgs.Confirm)
 
 	for cmd, args := range map[*cobra.Command]*MicrosoftEndRolloutArgs{
@@ -362,6 +383,7 @@ func init() {
 		microsoftFinalizeRolloutCmd: &microsoftFinalizeRolloutArgs,
 	} {
 		addMicrosoftAppFlag(cmd, &args.AppID)
+		addMicrosoftFlightFlag(cmd, &args.FlightID)
 		addConfirmFlag(cmd, &args.Confirm)
 	}
 	microsoftRolloutCmd.AddCommand(microsoftUpdateRolloutCmd, microsoftHaltRolloutCmd, microsoftFinalizeRolloutCmd)

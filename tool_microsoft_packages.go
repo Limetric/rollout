@@ -15,7 +15,8 @@ import (
 
 // MicrosoftPackagesArgs lists the published packages.
 type MicrosoftPackagesArgs struct {
-	AppID string `json:"app_id" jsonschema:"the Store ID of the app, such as 9NBLGGH4R315"`
+	AppID    string            `json:"app_id" jsonschema:"the Store ID of the app, such as 9NBLGGH4R315"`
+	FlightID microsoftFlightID `json:"flight_id,omitempty" jsonschema:"the ID of a package flight, to act on its packages instead of the app's own"`
 }
 
 // MicrosoftPackagesResult lists the published packages.
@@ -31,7 +32,7 @@ func (r MicrosoftPackagesResult) tableRows() ([]json.RawMessage, []string) {
 }
 
 func runMicrosoftPackages(ctx context.Context, c *MicrosoftClient, args MicrosoftPackagesArgs) (MicrosoftPackagesResult, error) {
-	state, sub, err := c.readPublished(ctx, args.AppID)
+	state, sub, err := c.readPublished(ctx, args.AppID, args.FlightID)
 	if err != nil {
 		return MicrosoftPackagesResult{}, toolError("packages", err)
 	}
@@ -45,12 +46,13 @@ func runMicrosoftPackages(ctx context.Context, c *MicrosoftClient, args Microsof
 
 // MicrosoftUploadPackagesArgs adds packages to an app, or swaps some out.
 type MicrosoftUploadPackagesArgs struct {
-	AppID             string   `json:"app_id" jsonschema:"the Store ID of the app, such as 9NBLGGH4R315"`
-	Files             []string `json:"files" jsonschema:"local .msix, .appx, .msixbundle, .appxbundle, .msixupload or .appxupload files"`
-	Replace           []int    `json:"replace,omitempty" jsonschema:"positions of published packages to remove, as the packages tool lists them; omit to keep them all"`
-	ReplaceAll        bool     `json:"replace_all,omitempty" jsonschema:"make the files the complete set, removing every published package"`
-	RolloutPercentage float64  `json:"rollout_percentage,omitempty" jsonschema:"give the new packages to this percentage of existing customers first, from 1 to 100; omit to give them to everybody at once"`
-	Confirm           string   `json:"confirm,omitempty" jsonschema:"a confirm token returned by a previous preview call; omit to preview"`
+	AppID             string            `json:"app_id" jsonschema:"the Store ID of the app, such as 9NBLGGH4R315"`
+	FlightID          microsoftFlightID `json:"flight_id,omitempty" jsonschema:"the ID of a package flight, to act on its packages instead of the app's own"`
+	Files             []string          `json:"files" jsonschema:"local .msix, .appx, .msixbundle, .appxbundle, .msixupload or .appxupload files"`
+	Replace           []int             `json:"replace,omitempty" jsonschema:"positions of published packages to remove, as the packages tool lists them; omit to keep them all"`
+	ReplaceAll        bool              `json:"replace_all,omitempty" jsonschema:"make the files the complete set, removing every published package"`
+	RolloutPercentage float64           `json:"rollout_percentage,omitempty" jsonschema:"give the new packages to this percentage of existing customers first, from 1 to 100; omit to give them to everybody at once"`
+	Confirm           string            `json:"confirm,omitempty" jsonschema:"a confirm token returned by a previous preview call; omit to preview"`
 }
 
 func runMicrosoftUploadPackages(ctx context.Context, c *MicrosoftClient, args MicrosoftUploadPackagesArgs) (WriteResult, error) {
@@ -69,7 +71,7 @@ func runMicrosoftUploadPackages(ctx context.Context, c *MicrosoftClient, args Mi
 			return WriteResult{}, err
 		}
 	}
-	appID, base, err := c.packageBase(ctx, tool, args.AppID)
+	base, err := c.packageBase(ctx, tool, args.AppID, args.FlightID)
 	if err != nil {
 		return WriteResult{}, err
 	}
@@ -105,7 +107,7 @@ func runMicrosoftUploadPackages(ctx context.Context, c *MicrosoftClient, args Mi
 	for _, file := range files {
 		edit.Items = append(edit.Items, microsoftPackageItem{File: file})
 	}
-	return c.previewPackages(tool, appID, "Update the packages", base, edit, false)
+	return c.previewPackages(tool, "Update the packages", base, edit, false)
 }
 
 // checkPercentage validates a rollout percentage. Google Play counts in
@@ -120,23 +122,27 @@ func checkPercentage(percentage float64) error {
 	return nil
 }
 
-// packageBase loads the app for a change to its packages.
-func (c *MicrosoftClient) packageBase(ctx context.Context, tool, appID string) (string, *microsoftBase, error) {
-	appID, err := resolveMicrosoftAppID(appID)
+// packageBase loads the app or flight for a change to its packages.
+func (c *MicrosoftClient) packageBase(ctx context.Context, tool, appID string, flightID microsoftFlightID) (*microsoftBase, error) {
+	scope, err := resolveMicrosoftScope(appID, flightID)
 	if err != nil {
-		return "", nil, err
+		return nil, err
 	}
-	base, err := c.writableBase(ctx, appID)
+	base, err := c.writableBase(ctx, scope)
 	if err != nil {
-		return "", nil, toolError(tool, err)
+		return nil, toolError(tool, err)
 	}
-	return appID, base, nil
+	return base, nil
 }
 
-func (c *MicrosoftClient) previewPackages(tool, appID, heading string, base *microsoftBase, edit *microsoftPackagesEdit, scopedDelete bool) (WriteResult, error) {
+func (c *MicrosoftClient) previewPackages(tool, heading string, base *microsoftBase, edit *microsoftPackagesEdit, scopedDelete bool) (WriteResult, error) {
+	edit.FlightID = base.FlightID
 	warnings, err := edit.check(base.sub)
 	if err != nil {
 		return WriteResult{}, err
+	}
+	if base.publishedID() == "" {
+		warnings = append(warnings, "people in the flight get packages from the flight only, so it needs one for every device the app supports")
 	}
 	var halted []string
 	for _, item := range edit.Items {
@@ -166,14 +172,15 @@ func (c *MicrosoftClient) previewPackages(tool, appID, heading string, base *mic
 		// Nothing is left to roll out: what remains is removing packages.
 		edit.Percentage = 0
 	}
-	return c.previewMicrosoftWrite(tool, appID, heading, base, microsoftEdits{Packages: edit}, warnings, scopedDelete)
+	return c.previewMicrosoftWrite(tool, heading, base, microsoftEdits{Packages: edit}, warnings, scopedDelete)
 }
 
 // MicrosoftDeletePackagesArgs removes packages from an app.
 type MicrosoftDeletePackagesArgs struct {
-	AppID     string `json:"app_id" jsonschema:"the Store ID of the app, such as 9NBLGGH4R315"`
-	Positions []int  `json:"positions" jsonschema:"the positions to remove, counted from 1, as the packages tool lists them"`
-	Confirm   string `json:"confirm,omitempty" jsonschema:"a confirm token returned by a previous preview call; omit to preview"`
+	AppID     string            `json:"app_id" jsonschema:"the Store ID of the app, such as 9NBLGGH4R315"`
+	FlightID  microsoftFlightID `json:"flight_id,omitempty" jsonschema:"the ID of a package flight, to act on its packages instead of the app's own"`
+	Positions []int             `json:"positions" jsonschema:"the positions to remove, counted from 1, as the packages tool lists them"`
+	Confirm   string            `json:"confirm,omitempty" jsonschema:"a confirm token returned by a previous preview call; omit to preview"`
 }
 
 func runMicrosoftDeletePackages(ctx context.Context, c *MicrosoftClient, args MicrosoftDeletePackagesArgs) (WriteResult, error) {
@@ -184,7 +191,7 @@ func runMicrosoftDeletePackages(ctx context.Context, c *MicrosoftClient, args Mi
 	if len(args.Positions) == 0 {
 		return WriteResult{}, errors.New("no positions given — pass --position with the ones to remove, as the packages command lists them")
 	}
-	appID, base, err := c.packageBase(ctx, tool, args.AppID)
+	base, err := c.packageBase(ctx, tool, args.AppID, args.FlightID)
 	if err != nil {
 		return WriteResult{}, err
 	}
@@ -198,12 +205,15 @@ func runMicrosoftDeletePackages(ctx context.Context, c *MicrosoftClient, args Mi
 			edit.Items = append(edit.Items, microsoftPackageItem{Keep: pkg.Position})
 		}
 	}
+	if len(edit.Items) == 0 && base.FlightID != "" {
+		return WriteResult{}, errors.New("that would leave the flight without a package — upload the new ones with `rollout microsoft packages upload --replace-all` instead, or delete the flight with `rollout microsoft flights delete`")
+	}
 	if len(edit.Items) == 0 {
 		return WriteResult{}, errors.New("that would leave the app without a package — upload the new ones with `rollout microsoft packages upload --replace-all` instead, or stop offering the app in Partner Center")
 	}
 	// The packages are named, so the tool name alone does not force a second
 	// confirmation. Removing several does.
-	return c.previewPackages(tool, appID, "Remove packages", base, edit, true)
+	return c.previewPackages(tool, "Remove packages", base, edit, true)
 }
 
 // --- CLI front-end ---
@@ -235,9 +245,12 @@ and --replace-all makes the files the complete set.
 
 The new packages go to every customer at once, which takes two confirmations.
 --rollout-percentage 10 gives them to 10% of the customers who have the app
-first. Raise, finish or halt that with ` + "`rollout microsoft rollout`" + `.`,
+first. Raise, finish or halt that with ` + "`rollout microsoft rollout`" + `.
+
+--flight gives the packages to the people in a package flight instead.`,
 	Example: `  rollout microsoft packages upload --app 9NBLGGH4R315 --file Contoso.msixbundle --replace-all \
     --rollout-percentage 10
+  rollout microsoft packages upload --app 9NBLGGH4R315 --flight <flight-id> --file Contoso.msixbundle --replace-all
   rollout microsoft packages upload --app 9NBLGGH4R315 --file Contoso_x64.msix --replace 2`,
 	Annotations: mcpTool("upload_packages"),
 	Args:        cobra.NoArgs,
@@ -266,10 +279,12 @@ var microsoftDeletePackagesCmd = &cobra.Command{
 
 func init() {
 	addMicrosoftAppFlag(microsoftPackagesCmd, &microsoftPackagesArgs.AppID)
+	addMicrosoftFlightFlag(microsoftPackagesCmd, &microsoftPackagesArgs.FlightID)
 	addFormatFlag(microsoftPackagesCmd, &microsoftPackagesFormat)
 
 	up := &microsoftUploadPackagesArgs
 	addMicrosoftAppFlag(microsoftUploadPackagesCmd, &up.AppID)
+	addMicrosoftFlightFlag(microsoftUploadPackagesCmd, &up.FlightID)
 	microsoftUploadPackagesCmd.Flags().StringArrayVar(&up.Files, "file", nil, "a package file; repeat for several")
 	microsoftUploadPackagesCmd.Flags().IntSliceVar(&up.Replace, "replace", nil, "positions of published packages to remove")
 	microsoftUploadPackagesCmd.Flags().BoolVar(&up.ReplaceAll, "replace-all", false, "remove every published package")
@@ -278,6 +293,7 @@ func init() {
 
 	del := &microsoftDeletePackagesArgs
 	addMicrosoftAppFlag(microsoftDeletePackagesCmd, &del.AppID)
+	addMicrosoftFlightFlag(microsoftDeletePackagesCmd, &del.FlightID)
 	microsoftDeletePackagesCmd.Flags().IntSliceVar(&del.Positions, "position", nil, "positions to remove, counted from 1")
 	addConfirmFlag(microsoftDeletePackagesCmd, &del.Confirm)
 

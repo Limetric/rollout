@@ -10,14 +10,16 @@ import (
 
 // MicrosoftSubmissionStatusArgs asks how a submission is doing.
 type MicrosoftSubmissionStatusArgs struct {
-	AppID        string `json:"app_id" jsonschema:"the Store ID of the app, such as 9NBLGGH4R315"`
-	SubmissionID string `json:"submission_id,omitempty" jsonschema:"a particular submission; omit for the one in progress, or the published one when there is none"`
+	AppID        string            `json:"app_id" jsonschema:"the Store ID of the app, such as 9NBLGGH4R315"`
+	FlightID     microsoftFlightID `json:"flight_id,omitempty" jsonschema:"the ID of a package flight, for its submissions instead of the app's own"`
+	SubmissionID string            `json:"submission_id,omitempty" jsonschema:"a particular submission; omit for the one in progress, or the published one when there is none"`
 }
 
 // MicrosoftSubmissionStatusResult says where a submission stands.
 type MicrosoftSubmissionStatusResult struct {
 	AppID string `json:"app_id"`
 	Name  string `json:"name"`
+	MicrosoftFlightRef
 	// PublishedSubmissionID is what customers get today, whatever the status
 	// below says.
 	PublishedSubmissionID string `json:"published_submission_id,omitempty"`
@@ -45,20 +47,20 @@ func (r MicrosoftSubmissionStatusResult) completeness() string {
 
 func runMicrosoftSubmissionStatus(ctx context.Context, c *MicrosoftClient, args MicrosoftSubmissionStatusArgs) (MicrosoftSubmissionStatusResult, error) {
 	const tool = "submission_status"
-	appID, err := resolveMicrosoftAppID(args.AppID)
+	scope, err := resolveMicrosoftScope(args.AppID, args.FlightID)
 	if err != nil {
 		return MicrosoftSubmissionStatusResult{}, err
 	}
 	if args.SubmissionID != "" && !microsoftAppIDPattern.MatchString(args.SubmissionID) {
 		return MicrosoftSubmissionStatusResult{}, fmt.Errorf("%q is not a submission ID", args.SubmissionID)
 	}
-	app, err := c.getApplication(ctx, appID)
+	product, err := c.getProduct(ctx, scope)
 	if err != nil {
 		return MicrosoftSubmissionStatusResult{}, toolError(tool, err)
 	}
 	out := MicrosoftSubmissionStatusResult{
-		AppID: appID, Name: app.PrimaryName,
-		PublishedSubmissionID: app.LastPublished.id(), PendingSubmissionID: app.Pending.id(),
+		AppID: scope.AppID, Name: product.app.PrimaryName, MicrosoftFlightRef: product.flightRef(),
+		PublishedSubmissionID: product.publishedID(), PendingSubmissionID: product.pendingID(),
 		SubmissionID: args.SubmissionID,
 	}
 	for _, id := range []string{out.PendingSubmissionID, out.PublishedSubmissionID} {
@@ -68,11 +70,14 @@ func runMicrosoftSubmissionStatus(ctx context.Context, c *MicrosoftClient, args 
 	}
 	if out.SubmissionID == "" {
 		out.Message = "this app has no submissions yet — its first one is made in Partner Center"
+		if scope.FlightID != "" {
+			out.Message = fmt.Sprintf("this flight has no submissions yet — `rollout microsoft packages upload %s` makes the first one", scope.flags())
+		}
 		return out, nil
 	}
-	status, err := c.submissionStatus(ctx, appID, out.SubmissionID)
+	status, err := c.submissionStatus(ctx, scope, out.SubmissionID)
 	if isMicrosoftNotFound(err) {
-		return MicrosoftSubmissionStatusResult{}, toolError(tool, fmt.Errorf("app %s has no submission %s; a deleted draft is gone for good: %w", appID, out.SubmissionID, err))
+		return MicrosoftSubmissionStatusResult{}, toolError(tool, fmt.Errorf("this %s has no submission %s; a deleted draft is gone for good: %w", scope.noun(), out.SubmissionID, err))
 	}
 	if err != nil {
 		return MicrosoftSubmissionStatusResult{}, toolError(tool, err)
@@ -110,6 +115,7 @@ var microsoftSubmissionStatusCmd = &cobra.Command{
 
 func init() {
 	addMicrosoftAppFlag(microsoftSubmissionStatusCmd, &microsoftSubmissionStatusArgs.AppID)
+	addMicrosoftFlightFlag(microsoftSubmissionStatusCmd, &microsoftSubmissionStatusArgs.FlightID)
 	microsoftSubmissionStatusCmd.Flags().StringVar(&microsoftSubmissionStatusArgs.SubmissionID, "submission", "", "a particular submission ID")
 	addFormatFlag(microsoftSubmissionStatusCmd, &microsoftSubmissionStatusFormat)
 	microsoftSubmissionCmd.AddCommand(microsoftSubmissionStatusCmd)

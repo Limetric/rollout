@@ -449,8 +449,8 @@ unless the user has the CSV they mean to publish.
 
 `rollout microsoft …` talks to Partner Center. It edits the listings, images,
 trailers, properties and packages of packaged (MSIX) apps. MSI and EXE apps work
-differently; see below. Prices, package flights and the installers of MSI and EXE
-apps are not supported yet, so point the user to Partner Center for those.
+differently; see below. Prices and the installers of MSI and EXE apps are not
+supported yet, so point the user to Partner Center for those.
 
 ```bash
 rollout doctor microsoft               # is the sign-in working?
@@ -481,6 +481,12 @@ rollout microsoft rollout set --app 9NBLGGH4R315 --percentage 50   # once it is 
   the packages) or `rollout halt` (nobody else does). Neither can be undone, so
   ask the user which one. After a halt, new packages come first; other changes
   are refused until then.
+- **`--flight <id>` makes `packages`, `rollout` and `submission status` act on a
+  package flight**, which only reaches the people in its groups. `microsoft
+  flights` lists the IDs. Without the flag, an upload goes to the customers of
+  the app, so never leave it out when the user asked for a beta or test build.
+- A new flight needs the IDs of known user groups, which only Partner Center
+  shows. Ask the user for them.
 - A refusal about the app's price means the API cannot keep it. Do not look for
   a way around it: send the user to Partner Center.
 - Leaving a field out keeps it. Empty one with `--clear <field>`.
@@ -525,7 +531,7 @@ Every command below is `rollout play <command>`; the shared ones (`confirm`,
 **Microsoft Store reads**, run as `rollout <command>`: `microsoft apps`,
 `microsoft listing`, `microsoft images`, `microsoft trailers`,
 `microsoft details`, `microsoft packages`, `microsoft rollout`,
-`microsoft submission status`, `microsoft exe listing`,
+`microsoft flights`, `microsoft submission status`, `microsoft exe listing`,
 `microsoft exe images`, `microsoft exe details`,
 `microsoft exe submission status`.
 
@@ -536,6 +542,7 @@ Every command below is `rollout play <command>`; the shared ones (`confirm`,
 `microsoft details set`, `microsoft packages upload`,
 `microsoft packages delete`, `microsoft rollout set`,
 `microsoft rollout halt`, `microsoft rollout finalize`,
+`microsoft flights create`, `microsoft flights delete`,
 `microsoft exe listing set`,
 `microsoft exe listing sync`, `microsoft exe images upload`,
 `microsoft exe images reorder`, `microsoft exe images delete`,
