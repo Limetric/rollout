@@ -145,7 +145,7 @@ func TestMicrosoftUploadPackages(t *testing.T) {
 			want: "Uploaded contoso-x86.appx, PendingUpload a.msix, PendingDelete contoso.appx", confirmTwo: true, preview: []string{"REMOVE contoso.appx"}},
 		{name: "a bundle replaces all, gradually", file: "a.msixbundle", data: func(t *testing.T) []byte { return bundle(t, "2.0.0.0", "x64", "ARM64") },
 			args: MicrosoftUploadPackagesArgs{ReplaceAll: true, RolloutPercentage: 7},
-			want: "PendingUpload a.msixbundle, PendingDelete contoso.appx, PendingDelete contoso-x86.appx", preview: []string{"version 2.0.0.0, arm64/x64", "packages: 7% of the customers who have the app"},
+			want: "PendingUpload a.msixbundle, PendingDelete contoso.appx, PendingDelete contoso-x86.appx", preview: []string{"version 2.0.0.0, arm64/x64", "who gets these packages: 7% of the customers"},
 			rollout: microsoftRollout{Enabled: true, Percentage: 7}},
 	}
 	for _, tc := range tests {
@@ -369,10 +369,25 @@ func TestMicrosoftFinishedRolloutIsNotRepeated(t *testing.T) {
 }
 
 func TestMicrosoftHaltedRollout(t *testing.T) {
+	// The halted rollout brought the ARM and the x86 package. The x64 one is from
+	// the submission before it.
 	halted := func(t *testing.T) *submissionFake {
 		f := newPackageFake(t)
+		f.published[microsoftPackagesKey] = append(jsonList(f.published[microsoftPackagesKey]), map[string]any{"fileName": "arm.msix", "fileStatus": "Uploaded", "version": "1.0.0.0", "architecture": "arm64"})
 		f.setRollout(true, 0, microsoftRolloutStopped)
+		before := f.copyOf(f.published)
+		before[microsoftPackagesKey] = jsonList(before[microsoftPackagesKey])[:1]
+		f.intercept = func(w http.ResponseWriter, _ *http.Request, call string) bool {
+			if call != "GET /submissions/99" {
+				return false
+			}
+			f.respond(w, before)
+			return true
+		}
 		return f
+	}
+	remove := func(positions ...int) MicrosoftDeletePackagesArgs {
+		return MicrosoftDeletePackagesArgs{AppID: testAppID, Positions: positions}
 	}
 	t.Run("other updates would hand the packages out", func(t *testing.T) {
 		f := halted(t)
@@ -382,8 +397,8 @@ func TestMicrosoftHaltedRollout(t *testing.T) {
 	})
 	t.Run("new packages go out", func(t *testing.T) {
 		f := halted(t)
-		res := preview(f, runMicrosoftUploadPackages, MicrosoftUploadPackagesArgs{AppID: testAppID, Files: []string{writePackage(t, "a.msix", msix(t, "2.0.0.0", "x64"))}, Replace: []int{1}, RolloutPercentage: 10})
-		if !strings.Contains(res.Preview, "customers can get them again: contoso-x86.appx") {
+		res := preview(f, runMicrosoftUploadPackages, MicrosoftUploadPackagesArgs{AppID: testAppID, Files: []string{writePackage(t, "a.msix", msix(t, "2.0.0.0", "x64"))}, Replace: []int{3}, RolloutPercentage: 10})
+		if !strings.Contains(res.Preview, "customers can get them again: contoso-x86.appx (position 2, version 1.0.0.0, x86)\n") {
 			t.Errorf("the preview does not warn:\n%s", res.Preview)
 		}
 		f.mustConfirm(res.ConfirmToken)
@@ -391,15 +406,46 @@ func TestMicrosoftHaltedRollout(t *testing.T) {
 			t.Errorf("rollout = %+v", got)
 		}
 	})
-	t.Run("the halted ones do not", func(t *testing.T) {
+	t.Run("removing some of them hands out the rest", func(t *testing.T) {
+		f := halted(t)
+		res := preview(f, runMicrosoftDeletePackages, remove(2))
+		if !strings.Contains(res.Preview, "EVERY customer") || !strings.Contains(res.Preview, "again: arm.msix") {
+			t.Errorf("the preview does not warn:\n%s", res.Preview)
+		}
+		f.mustConfirmTwice(res.ConfirmToken)
+
+		t.Setenv("PLAY_MAX_ROLLOUT_FRACTION", "0.2")
+		f = halted(t)
+		if _, err := runMicrosoftDeletePackages(t.Context(), f.client, remove(2)); err == nil || !strings.Contains(err.Error(), "exceeds the configured maximum") {
+			t.Errorf("error = %v", err)
+		}
+		// What customers already get can stay, whatever the limit.
+		if res := preview(f, runMicrosoftDeletePackages, remove(2, 3)); strings.Contains(res.Preview, "EVERY customer") || strings.Contains(res.Preview, "again") {
+			t.Errorf("removing all of the halted packages is described as an update:\n%s", res.Preview)
+		}
+	})
+	t.Run("they do not go out unchanged", func(t *testing.T) {
 		f := halted(t)
 		path := writePackage(t, "a.msix", msix(t, "2.0.0.0", "x64"))
 		file, err := stageMicrosoftPackage(path, microsoftApplication{})
 		if err != nil {
 			t.Fatal(err)
 		}
-		jsonObject(jsonList(f.published[microsoftPackagesKey])[0])["fileName"] = file.Name
+		jsonObject(jsonList(f.published[microsoftPackagesKey])[1])["fileName"] = file.Name
 		if _, err := runMicrosoftUploadPackages(t.Context(), f.client, MicrosoftUploadPackagesArgs{AppID: testAppID, Files: []string{path}}); err == nil || !strings.Contains(err.Error(), "higher number") {
+			t.Errorf("error = %v", err)
+		}
+	})
+	t.Run("without the earlier submission", func(t *testing.T) {
+		f := halted(t)
+		f.intercept = func(w http.ResponseWriter, _ *http.Request, call string) bool {
+			if call != "GET /submissions/99" {
+				return false
+			}
+			writeJSON(w, http.StatusForbidden, `{"message":"no"}`)
+			return true
+		}
+		if _, err := runMicrosoftDeletePackages(t.Context(), f.client, remove(2)); err == nil || !strings.Contains(err.Error(), "read submission 99") {
 			t.Errorf("error = %v", err)
 		}
 	})
@@ -478,6 +524,11 @@ func TestMicrosoftRolloutThatCannotChange(t *testing.T) {
 		if _, err := runMicrosoftUpdateRollout(t.Context(), f.client, MicrosoftUpdateRolloutArgs{AppID: testAppID, Percentage: percentage}); err == nil {
 			t.Errorf("%v%% was accepted", percentage)
 		}
+	}
+	notStarted := newPackageFake(t)
+	notStarted.setRollout(true, 10, "PackageRolloutNotStarted")
+	if _, err := runMicrosoftUpdateListing(t.Context(), notStarted.client, releaseNotesEdit); err == nil || !strings.Contains(err.Error(), "would cut short") {
+		t.Errorf("error = %v", err)
 	}
 	// An app takes no update before the rollout is over.
 	if _, err := runMicrosoftUploadPackages(t.Context(), f.client, MicrosoftUploadPackagesArgs{AppID: testAppID, Files: []string{writePackage(t, "a.msix", msix(t, "2.0.0.0", "x64"))}}); err == nil || !strings.Contains(err.Error(), "rollout finalize --app "+testAppID) {

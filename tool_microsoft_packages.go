@@ -102,10 +102,6 @@ func runMicrosoftUploadPackages(ctx context.Context, c *MicrosoftClient, args Mi
 			edit.Items = append(edit.Items, microsoftPackageItem{Keep: pkg.Position})
 		}
 	}
-	if len(files) == 0 {
-		// Nothing new is left to roll out. What remains is removing the others.
-		edit.Percentage = 0
-	}
 	for _, file := range files {
 		edit.Items = append(edit.Items, microsoftPackageItem{File: file})
 	}
@@ -142,20 +138,22 @@ func (c *MicrosoftClient) previewPackages(tool, appID, heading string, base *mic
 	if err != nil {
 		return WriteResult{}, err
 	}
-	if base.sub.rollout().stage() == "halted" {
+	var halted []string
+	for _, item := range edit.Items {
+		if slices.Contains(base.halted, item.Keep) {
+			halted = append(halted, base.sub.packages()[item.Keep-1].label())
+		}
+	}
+	if len(halted) > 0 {
 		if !edit.hasNew() && edit.removes(base.sub) == 0 {
 			return WriteResult{}, errors.New("these are the packages whose rollout was halted — build a fixed version with a higher number and upload that")
 		}
-		var kept []string
-		current := base.sub.packages()
-		for _, item := range edit.Items {
-			if item.File == nil {
-				kept = append(kept, current[item.Keep-1].label())
-			}
-		}
-		if len(kept) > 0 {
-			warnings = append(warnings, "the last rollout was halted. These packages were published with it and stay, so customers can get them again: "+strings.Join(kept, ", "))
-		}
+		warnings = append(warnings, "the rollout of these packages was halted. They stay, so customers can get them again: "+strings.Join(halted, ", "))
+	}
+	edit.Spreads = edit.hasNew() || len(halted) > 0
+	if !edit.Spreads {
+		// Nothing is left to roll out: what remains is removing packages.
+		edit.Percentage = 0
 	}
 	return c.previewMicrosoftWrite(tool, appID, heading, base, microsoftEdits{Packages: edit}, warnings, scopedDelete)
 }

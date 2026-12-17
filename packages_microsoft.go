@@ -63,14 +63,19 @@ type microsoftPackagesEdit struct {
 	// Percentage is the share of existing customers who get the new packages
 	// first. Zero gives them to everybody.
 	Percentage float64 `json:"percentage,omitempty"`
+	// Spreads is whether customers get a package that they would not get today:
+	// a new one, or one whose rollout was halted.
+	Spreads bool `json:"spreads,omitempty"`
 }
 
 func (e *microsoftPackagesEdit) hasNew() bool {
-	return e != nil && slices.ContainsFunc(e.Items, func(item microsoftPackageItem) bool { return item.File != nil })
+	return slices.ContainsFunc(e.Items, func(item microsoftPackageItem) bool { return item.File != nil })
 }
 
-// reachesEveryone tells whether every customer gets a new package at once.
-func (e *microsoftPackagesEdit) reachesEveryone() bool { return e.hasNew() && e.Percentage == 0 }
+// reachesEveryone tells whether the packages go to every customer at once.
+func (e *microsoftPackagesEdit) reachesEveryone() bool {
+	return e != nil && e.Spreads && e.Percentage == 0
+}
 
 // removes counts the packages of a submission that the edit leaves out.
 func (e *microsoftPackagesEdit) removes(sub microsoftSubmission) int {
@@ -87,9 +92,9 @@ func (e *microsoftPackagesEdit) removes(sub microsoftSubmission) int {
 }
 
 // fraction is the share of customers the edit reaches, for the guard rails, or
-// nil when it brings nobody a new package.
+// nil when it spreads nothing.
 func (e *microsoftPackagesEdit) fraction() *float64 {
-	if !e.hasNew() {
+	if e == nil || !e.Spreads {
 		return nil
 	}
 	fraction := 1.0
@@ -213,11 +218,11 @@ func (e *microsoftPackagesEdit) describe(before microsoftSubmission) []string {
 		}
 	}
 	switch {
-	case !e.hasNew():
+	case !e.Spreads:
 	case e.Percentage > 0:
-		out = append(out, fmt.Sprintf("who gets the new packages: %s of the customers who have the app, picked at random. The app takes no other update until the rollout is finalized or halted", formatPercentage(e.Percentage)))
+		out = append(out, fmt.Sprintf("who gets these packages: %s of the customers who have the app, picked at random. The app takes no other update until the rollout is finalized or halted", formatPercentage(e.Percentage)))
 	default:
-		out = append(out, "who gets the new packages: EVERY customer, at once")
+		out = append(out, "who gets these packages: EVERY customer, at once")
 	}
 	return out
 }

@@ -114,7 +114,7 @@ func (c *MicrosoftClient) previewMicrosoftWrite(tool, appID, heading string, bas
 		// Taking away a lot of media needs two confirmations whichever command
 		// does it: the Store may hold the only copy. So do packages that reach
 		// every customer at once, because nothing takes them back.
-		RequiresDouble:  edits.dropsMedia(base.sub) || edits.Packages.reachesEveryone() || edits.Packages.removes(base.sub) > 1 && !edits.Packages.hasNew(),
+		RequiresDouble:  edits.dropsMedia(base.sub) || edits.Packages.reachesEveryone() || edits.Packages.removes(base.sub) > 1 && !edits.Packages.Spreads,
 		RolloutFraction: edits.Packages.fraction(),
 	})
 	if err != nil {
@@ -163,6 +163,9 @@ func (c *MicrosoftClient) applySubmission(ctx context.Context, payload microsoft
 	}
 	if base.app.LastPublished.id() != payload.BaseID || digest != payload.BaseDigest {
 		return nil, errors.New("the published version changed since the preview" + microsoftStale)
+	}
+	if err := base.accepts(payload.Edits); err != nil {
+		return nil, err
 	}
 
 	// Files are packed first: a missing or changed one is the likeliest

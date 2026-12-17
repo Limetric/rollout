@@ -236,9 +236,9 @@ func (c *MicrosoftClient) applyRollout(ctx context.Context, payload microsoftRol
 	case err != nil:
 		return outcome, fmt.Errorf("the answer was lost, so whether the rollout changed is unknown: %w — %s before you try again", err, check)
 	case readErr != nil:
-		return outcome, fmt.Errorf("Partner Center accepted the change, but the rollout could not be read back: %w — %s", readErr, check)
+		return outcome, fmt.Errorf("the change was accepted, but the rollout could not be read back: %w — %s", readErr, check)
 	}
-	return outcome, fmt.Errorf("Partner Center accepted the change, but still reports %s at %s — %s before you try again", saved.Status, formatPercentage(saved.Percentage), check)
+	return outcome, fmt.Errorf("the change was accepted, but Partner Center still reports %s at %s — %s before you try again", saved.Status, formatPercentage(saved.Percentage), check)
 }
 
 // awaitRollout reads the rollout until it shows the change, or for as long as a
