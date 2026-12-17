@@ -216,13 +216,16 @@ func (c *MicrosoftClient) applyExeDraft(ctx context.Context, payload exePayload)
 	if w.after, err = before.edited(payload.Edits); err != nil {
 		return nil, err
 	}
-	status, err := w.run(ctx)
+	status, unverified, err := w.run(ctx)
 	if err != nil {
 		return nil, w.takeBack(ctx, err)
 	}
 	detail := "Saved in the draft. Nothing was submitted: when the draft is complete, send it to certification with `rollout microsoft exe submission submit --app " + payload.AppID + "`."
 	if !status.IsReady {
 		detail += " Partner Center is still processing the change."
+	}
+	if len(unverified) > 0 {
+		detail += fmt.Sprintf(" Partner Center gave images a new ID, and rollout could not check that they are the right ones: look at %s in Partner Center before you submit.", listSome(unverified))
 	}
 	return &applyOutcome{Detail: detail}, nil
 }
@@ -248,6 +251,8 @@ type exeWrite struct {
 	// after is what the draft should hold in the end. Uploading fills in the
 	// IDs of new images.
 	after microsoftSubmission
+	// uploaded holds the hash of each new image, by its ID.
+	uploaded map[string]string
 	// undo holds what takes each finished step back.
 	undo []func(context.Context) error
 }
@@ -263,15 +268,16 @@ func (w *exeWrite) step(ctx context.Context, do, undo func(context.Context) erro
 }
 
 // run makes every change, then compares the draft with what was asked for.
-func (w *exeWrite) run(ctx context.Context) (exeStatus, error) {
+// It also returns the images that could not be compared.
+func (w *exeWrite) run(ctx context.Context) (exeStatus, []string, error) {
 	var status exeStatus
 	var err error
 	for _, locale := range slices.Sorted(maps.Keys(w.edits.Listings)) {
 		if err = w.saveListing(ctx, locale); err != nil {
-			return status, fmt.Errorf("%s: %w", locale, err)
+			return status, nil, fmt.Errorf("%s: %w", locale, err)
 		}
 		if status, err = w.settle(ctx, false); err != nil {
-			return status, fmt.Errorf("%s: %w", locale, err)
+			return status, nil, fmt.Errorf("%s: %w", locale, err)
 		}
 	}
 	if changes := w.edits.Properties; len(changes) > 0 {
@@ -281,21 +287,21 @@ func (w *exeWrite) run(ctx context.Context) (exeStatus, error) {
 		}
 		err = w.step(ctx, w.patch(w.before.patch(changes)), w.patch(w.before.patch(previous)))
 		if err != nil {
-			return status, fmt.Errorf("save the properties: %w", err)
+			return status, nil, fmt.Errorf("save the properties: %w", err)
 		}
 		if status, err = w.settle(ctx, false); err != nil {
-			return status, err
+			return status, nil, err
 		}
 	}
 	saved, err := w.client.readExeDraft(ctx, w.appID)
 	if err != nil {
-		return status, fmt.Errorf("read the draft back: %w", err)
+		return status, nil, fmt.Errorf("read the draft back: %w", err)
 	}
-	w.alignImages(w.after, saved)
+	unverified := w.alignImages(ctx, w.after, saved)
 	if diff := jsonDifferences(exeCanonical(w.after), saved.canonical()); len(diff) > 0 {
-		return status, fmt.Errorf("the draft was not saved as sent; it differs in %s", listSome(diff))
+		return status, nil, fmt.Errorf("the draft was not saved as sent; it differs in %s", listSome(diff))
 	}
-	return status, nil
+	return status, unverified, nil
 }
 
 // orEmpty is the previous value of a field, or the empty value of its type when
@@ -483,6 +489,10 @@ func (w *exeWrite) uploadNew(ctx context.Context, locale string, edit *microsoft
 		uploaded[slot.ID] = address
 		image["fileName"], image["fileStatus"] = slot.ID, "Uploaded"
 		image["width"], image["height"] = file.Width, file.Height
+		if w.uploaded == nil {
+			w.uploaded = map[string]string{}
+		}
+		w.uploaded[slot.ID] = file.SHA256
 	}
 	return w.imageSet(w.after, locale, uploaded), nil
 }
@@ -533,9 +543,12 @@ func (c *MicrosoftClient) uploadAsset(ctx context.Context, slot exeUploadSlot, f
 
 // alignImages accepts new IDs for images. Nothing promises that an image keeps
 // the ID it was uploaded or kept under, so one that is gone from the draft
-// matches an unfamiliar one of the same size in the same place.
-func (w *exeWrite) alignImages(want microsoftSubmission, got *exeDraft) {
-	for locale := range w.edits.Listings {
+// matches an unfamiliar one in the same place, unless its size or content is
+// different. It returns the images whose content could not be read, which are
+// accepted but have to be reported.
+func (w *exeWrite) alignImages(ctx context.Context, want microsoftSubmission, got *exeDraft) []string {
+	var unverified []string
+	for _, locale := range slices.Sorted(maps.Keys(w.edits.Listings)) {
 		present := map[string]bool{}
 		byKind := map[string][]MicrosoftImage{}
 		for _, image := range got.content.listingImages(locale) {
@@ -548,25 +561,37 @@ func (w *exeWrite) alignImages(want microsoftSubmission, got *exeDraft) {
 			if image["fileStatus"] == "PendingDelete" {
 				continue
 			}
-			kind := jsonText(image["imageType"])
+			id, kind := jsonText(image["fileName"]), jsonText(image["imageType"])
 			position := at[kind]
 			at[kind]++
-			if present[jsonText(image["fileName"])] || position >= len(byKind[kind]) {
+			if present[id] || position >= len(byKind[kind]) {
 				continue
 			}
 			candidate := byKind[kind][position].FileName
 			if _, known := w.before.assets[candidate]; known {
 				continue
 			}
-			size := w.before.assets[jsonText(image["fileName"])].Size
+			size := w.before.assets[id].Size
 			if width, ok := image["width"].(int); ok {
 				size.Width, size.Height = width, image["height"].(int)
 			}
-			if size == got.assets[candidate].Size {
-				image["fileName"] = candidate
+			if size != got.assets[candidate].Size {
+				continue
 			}
+			hash := w.uploaded[id]
+			if hash == "" {
+				hash = w.client.hashAsset(ctx, w.before.assets[id].URL)
+			}
+			switch found := w.client.hashAsset(ctx, got.assets[candidate].URL); {
+			case hash == "" || found == "":
+				unverified = append(unverified, fmt.Sprintf("%s %s %d", locale, kind, position+1))
+			case hash != found:
+				continue
+			}
+			image["fileName"] = candidate
 		}
 	}
+	return unverified
 }
 
 // takeBack undoes the finished steps after cause, newest first, and reports
@@ -592,13 +617,16 @@ func (w *exeWrite) takeBack(ctx context.Context, cause error) error {
 	if err != nil {
 		return fmt.Errorf("%w — whether the draft was put back is unknown (%v); %s", cause, err, check)
 	}
-	w.alignImages(w.before.content, now)
+	unverified := w.alignImages(ctx, w.before.content, now)
 	if diff := jsonDifferences(w.before.canonical(), now.canonical()); len(diff) > 0 {
 		reason := ""
 		if failed != nil {
 			reason = fmt.Sprintf(" (%v)", failed)
 		}
 		return fmt.Errorf("%w — the draft could not be put back completely%s and still differs in %s; %s", cause, reason, listSome(diff), check)
+	}
+	if len(unverified) > 0 {
+		return fmt.Errorf("%w — the draft was put back, but whether %s is the same image could not be checked; %s", cause, listSome(unverified), check)
 	}
 	return fmt.Errorf("%w — the draft was put back as it was", cause)
 }

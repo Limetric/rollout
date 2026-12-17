@@ -854,25 +854,74 @@ func TestExeSecondUploadAddress(t *testing.T) {
 }
 
 // Nothing promises that an image keeps its ID, so a new ID for the same image
-// is not a failure. A picture of another size in its place is.
-func TestExeAcceptsNewImageIDs(t *testing.T) {
-	for name, size := range map[string]int{"same image": 1920, "another one": 1600} {
+// is not a failure. Another picture in its place is, and one that cannot be
+// read has to be reported.
+func TestExeNewImageIDs(t *testing.T) {
+	const saved, same, restored, unsure = "Saved in the draft", "put back as it was", "could not be put back completely", "could not be checked"
+	pictures := map[string][]byte{}
+	for _, name := range []string{"one", "two", "three"} {
+		pictures[name], _ = os.ReadFile(writePNG(t, filepath.Join(t.TempDir(), "1.png"), 1920, 1080, name))
+	}
+	tests := map[string]struct {
+		// renamed are the contents of s1, s2 and the upload after the commit,
+		// when all of them have a new ID; "" is one that cannot be read.
+		renamed []string
+		width   int
+		// undone are those of s1 and s2 after putting them back.
+		undone []string
+		want   []string
+	}{
+		"same images":     {renamed: []string{"one", "two", "three"}, want: []string{saved}},
+		"another size":    {renamed: []string{"one", "two", "three"}, width: 1600, want: []string{"not saved as sent", same}},
+		"swapped":         {renamed: []string{"two", "one", "three"}, want: []string{"not saved as sent", same}},
+		"another picture": {renamed: []string{"one", "two", "two"}, want: []string{"not saved as sent", same}},
+		"unreadable":      {renamed: []string{"one", "two", ""}, want: []string{saved, "could not check", "en-us Screenshot 4"}},
+		"undone":          {renamed: []string{"two", "one", "three"}, undone: []string{"one", "two"}, want: []string{"not saved as sent", same}},
+		"undone, swapped": {renamed: []string{"two", "one", "three"}, undone: []string{"two", "one"}, want: []string{"not saved as sent", restored}},
+		"undone, unknown": {renamed: []string{"two", "one", "three"}, undone: []string{"one", ""}, want: []string{"not saved as sent", unsure, "en-us Screenshot 2"}},
+	}
+	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			f := newExeFake(t)
-			file := writePNG(t, filepath.Join(t.TempDir(), "1.png"), 1920, 1080, "one")
+			f.blobs["s1"], f.blobs["s2"] = pictures["one"], pictures["two"]
+			file := writePNG(t, filepath.Join(t.TempDir(), "1.png"), 1920, 1080, "three")
 			res := previewExe(f, runExeUploadImages, ExeUploadImagesArgs{AppID: testExeID, Locale: "en-us", Type: "Screenshot", Files: []string{file}})
+			commits := 0
 			f.intercept = func(w http.ResponseWriter, _ *http.Request, call string) bool {
-				if call != "PUT /listings/assets/commit" || len(f.calls) > 3 {
+				if call != "PUT /listings/assets/commit" {
 					return false
 				}
-				f.commitAssets(jsonObject(f.bodies[len(f.bodies)-1]["listingAssets"]))
-				f.draft.Assets["en-us"]["screenshots"][3] = exeFakeAsset{ID: "renamed", W: size, H: 1080}
+				commits++
+				contents, places := tc.renamed, []int{0, 1, 3}
+				if commits == 2 {
+					contents = tc.undone
+				}
+				if problem := f.commitAssets(jsonObject(f.bodies[len(f.bodies)-1]["listingAssets"])); problem != "" {
+					t.Error(problem)
+				}
+				for i, content := range contents {
+					id := fmt.Sprintf("renamed%d-%d", commits, i)
+					asset := exeFakeAsset{ID: id, W: 1920, H: 1080}
+					if commits == 1 && tc.width != 0 {
+						asset.W = tc.width
+					}
+					f.draft.Assets["en-us"]["screenshots"][places[i]], f.blobs[id] = asset, pictures[content]
+				}
 				f.ok(w, nil)
 				return true
 			}
-			_, err := f.confirm(res.ConfirmToken)
-			if name == "same image" && err != nil || name != "same image" && (err == nil || !strings.Contains(err.Error(), "put back")) {
-				t.Errorf("error = %v", err)
+			out, err := f.confirm(res.ConfirmToken)
+			text := out.Detail
+			if err != nil {
+				text = err.Error()
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(text, want) {
+					t.Errorf("outcome = %q, want %q", text, want)
+				}
+			}
+			if name == "same images" && strings.Contains(text, "could not check") || strings.Contains(text, "s3cret") {
+				t.Errorf("outcome = %q", text)
 			}
 		})
 	}

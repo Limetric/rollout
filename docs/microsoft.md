@@ -336,7 +336,9 @@ submission cannot be withdrawn through the API.
 a time. When a later step fails, `rollout` restores what it had already changed,
 compares the draft with how it was, and says whether that worked. Microsoft does
 not say whether a removed image can be put back, so check the draft when the
-error tells you to.
+error tells you to. It does not say whether images keep their ID either. When
+one comes back with a new ID, `rollout` compares its content. If it cannot read
+the image, it names the one to check.
 
 **One submission at a time.** While one is in progress, or while the draft is
 incomplete, the API takes no changes. `submission status` shows why.
