@@ -95,11 +95,11 @@ func (e *microsoftPackagesEdit) removes(sub microsoftSubmission) int {
 }
 
 // brings reports whether one of the new files is a package that was published
-// before: it has the same content, or the same version and architecture.
+// before. Only the content proves that: one of the same version and architecture
+// can need a newer Windows.
 func (e *microsoftPackagesEdit) brings(pkg MicrosoftPackage) bool {
-	part := [][]string{{strings.ToLower(pkg.Architecture)}}
 	return slices.ContainsFunc(e.Items, func(item microsoftPackageItem) bool {
-		return item.File != nil && (pkg.holds(item.File) || item.File.Version == pkg.Version && commonPackage(item.File.parts, part) != nil)
+		return item.File != nil && pkg.holds(item.File)
 	})
 }
 

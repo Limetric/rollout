@@ -447,10 +447,12 @@ func TestMicrosoftHaltedRollout(t *testing.T) {
 	t.Run("what they were to replace is lost", func(t *testing.T) {
 		// The rollout brought one package for x64, instead of one for x64 and one
 		// for ARM64.
+		armName := "arm.msix"
 		replacing := func(t *testing.T) *submissionFake {
 			f := halted(t)
 			packages := jsonList(f.published[microsoftPackagesKey])
 			before := f.copyOf(f.published)
+			jsonObject(packages[2])["fileName"] = armName
 			before[microsoftPackagesKey] = []any{packages[1], packages[2]}
 			f.published[microsoftPackagesKey] = packages[:2]
 			f.intercept = func(w http.ResponseWriter, _ *http.Request, call string) bool {
@@ -462,14 +464,24 @@ func TestMicrosoftHaltedRollout(t *testing.T) {
 			}
 			return f
 		}
-		const lost = "the Store stops offering them — check that the new set covers the same devices: arm.msix (version 1.0.0.0, arm64)\n"
+		const lost = "check that the new set covers the same devices and versions of Windows: "
 		f := replacing(t)
 		upload := MicrosoftUploadPackagesArgs{AppID: testAppID, Files: []string{writePackage(t, "a.msix", msix(t, "2.0.0.0", "x64"))}, Replace: []int{1}}
+		if res := preview(f, runMicrosoftUploadPackages, upload); !strings.Contains(res.Preview, lost+"arm.msix (version 1.0.0.0, arm64)\n") {
+			t.Errorf("the preview does not warn:\n%s", res.Preview)
+		}
+		// One that only looks like the package from before may not run on the same
+		// devices. The package itself does.
+		upload.Files = append(upload.Files, writePackage(t, "b.msix", msix(t, "1.0.0.0", "arm64")))
 		if res := preview(f, runMicrosoftUploadPackages, upload); !strings.Contains(res.Preview, lost) {
 			t.Errorf("the preview does not warn:\n%s", res.Preview)
 		}
-		// The package from before can come along.
-		upload.Files = append(upload.Files, writePackage(t, "b.msix", msix(t, "1.0.0.0", "arm64")))
+		file, err := stageMicrosoftPackage(upload.Files[1], microsoftApplication{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		armName = file.Name
+		f = replacing(t)
 		if res := preview(f, runMicrosoftUploadPackages, upload); strings.Contains(res.Preview, "stops offering") {
 			t.Errorf("the preview misses that the package stays:\n%s", res.Preview)
 		}

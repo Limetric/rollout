@@ -159,7 +159,7 @@ func (c *MicrosoftClient) previewPackages(tool, appID, heading string, base *mic
 		}
 	}
 	if len(lost) > 0 {
-		warnings = append(warnings, "since the last rollout was halted, customers get these packages from before it. This update does not hold them, so the Store stops offering them — check that the new set covers the same devices: "+strings.Join(lost, ", "))
+		warnings = append(warnings, "since the last rollout was halted, customers get these packages from before it. This update is not known to hold them, and the Store stops offering what it does not hold — check that the new set covers the same devices and versions of Windows: "+strings.Join(lost, ", "))
 	}
 	edit.Spreads = edit.hasNew() || len(halted) > 0
 	if !edit.Spreads {
