@@ -20,7 +20,8 @@ JSON input schema from the `Args` struct by reflection.
 
 Every app store lives in its own namespace: `rollout <platform> <command>` on
 the CLI, `<platform>_<tool>` over MCP. **Google Play is the complete platform
-today**; the Microsoft Store (`microsoft`) has sign-in, doctor and an app list.
+today**; the Microsoft Store (`microsoft`) covers the listings, media and properties
+of packaged apps.
 App Store Connect is the obvious next one, and the registry exists so it is a
 `platform_*.go` away. Shared infrastructure — `login`, `doctor`, `config`,
 `confirm`, `audit`, `mcp`, `version` — is unnamespaced but platform-aware
@@ -116,6 +117,14 @@ Microsoft Store provider:
 - `auth_microsoft.go` — the saved client secret, and access tokens through the
   Entra client-credentials grant.
 - `client_microsoft.go` — Microsoft Store submission API **REST** client.
+- `submission_microsoft.go` — a submission as raw JSON, so unknown fields
+  survive an update; comparing two of them; status and publication effects.
+- `edits_microsoft.go` — the staged edits. Preview and apply run the same
+  `microsoftEdits.apply`, one on a local copy and one on the new submission.
+- `media_microsoft.go` — image rules, the upload ZIP, and the signed storage
+  address, which must never reach an error or the audit log.
+- `write_microsoft.go` — `create → edit → upload → read back → commit`, deleting
+  its own draft on failure and reconciling a commit whose answer was lost.
 - `login_microsoft.go` / `doctor_microsoft.go` — `rollout login microsoft` and
   the live checks.
 - `tool_microsoft_*.go` — one file per tool, as for Play.

@@ -24,6 +24,9 @@ type MicrosoftClient struct {
 	cfg    *MicrosoftConfig
 	http   *http.Client
 	tokens oauth2.TokenSource
+	// upload sends files to the signed storage address a submission names. It
+	// carries no Partner Center token.
+	upload *http.Client
 }
 
 // newMicrosoftClient builds a client from the resolved configuration.
@@ -51,6 +54,7 @@ func newMicrosoftClientFor(ctx context.Context, cfg *MicrosoftConfig) (*Microsof
 			// redirect would hand the token to another host.
 			CheckRedirect: refuseRedirect,
 		},
+		upload: &http.Client{Timeout: 10 * time.Minute, CheckRedirect: refuseRedirect},
 	}, nil
 }
 

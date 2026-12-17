@@ -1,6 +1,6 @@
 ---
 name: rollout
-description: Use when working with Google Play — checking what version is live, staging or growing a rollout, promoting a build between tracks, halting a bad release, editing store listings, managing in-app products and subscriptions, replying to reviews, reading crash/ANR vitals, or pulling install, rating, and revenue numbers from the CSV report exports. Drives the `rollout` CLI. Triggers include "google play", "play console", "staged rollout", "release notes", "store listing", "app bundle", "crash rate", "ANR", "promote to production", "in-app product", "subscription", "base plan", "offer", "how many installs", "download numbers", "app revenue", "average rating". Also lists the apps in a Microsoft Store (Partner Center) account and checks that sign-in.
+description: Use when working with Google Play — checking what version is live, staging or growing a rollout, promoting a build between tracks, halting a bad release, editing store listings, managing in-app products and subscriptions, replying to reviews, reading crash/ANR vitals, or pulling install, rating, and revenue numbers from the CSV report exports. Drives the `rollout` CLI. Triggers include "google play", "play console", "staged rollout", "release notes", "store listing", "app bundle", "crash rate", "ANR", "promote to production", "in-app product", "subscription", "base plan", "offer", "how many installs", "download numbers", "app revenue", "average rating". Also use for Microsoft Store (Partner Center) apps: store listings, screenshots, trailers, app properties and certification status.
 ---
 
 # rollout — Google Play via the `rollout` CLI
@@ -447,16 +447,33 @@ unless the user has the CSV they mean to publish.
 
 ## Microsoft Store
 
-`rollout microsoft …` talks to Partner Center. Today it only lists the account's
-apps and their Store IDs. Listings, releases and prices are not supported yet,
-so point the user to Partner Center for those.
+`rollout microsoft …` talks to Partner Center. It edits the listings, images,
+trailers and properties of packaged (MSIX) apps. MSI and EXE apps, packages and
+prices are not supported yet, so point the user to Partner Center for those.
 
 ```bash
 rollout doctor microsoft               # is the sign-in working?
-rollout microsoft apps --format table
+rollout microsoft apps --format table  # Store IDs, for --app
+rollout microsoft listing --app 9NBLGGH4R315 --locale en-us
+rollout microsoft listing set --app 9NBLGGH4R315 --locale en-us --release-notes "Faster startup"
+rollout microsoft listing sync --app 9NBLGGH4R315 --dir metadata/microsoft --images
+rollout microsoft submission status --app 9NBLGGH4R315
 ```
 
-MSI and EXE apps may be absent from the list. If the sign-in is missing, ask the
+- **Confirming sends the app to certification.** It is not a draft save. Show the
+  user the preview, including its markets and publication lines, before you
+  confirm.
+- **One submission at a time.** The next change is refused until the current one
+  is through, so put related changes into one `listing sync`.
+- **Applied does not mean live.** Report the stage that `submission status`
+  gives.
+- If an error says the outcome of the commit is unknown, check `submission
+  status` first. Do not repeat the command.
+- Reads show the published version. A submission in progress appears as
+  `pending_submission`.
+- Leaving a field out keeps it. Empty one with `--clear <field>`.
+
+MSI and EXE apps may be absent from the app list. If the sign-in is missing, ask the
 user to run `rollout login microsoft` themselves. Never ask for the client
 secret in the conversation.
 
@@ -473,7 +490,15 @@ Every command below is `rollout play <command>`; the shared ones (`confirm`,
 `vitals`, `vitals summary`, `errors`, `error reports`, `anomalies`,
 `reports list`, `reports get`, `reports installs`, `reports ratings`.
 
-**Microsoft Store reads**, run as `rollout <command>`: `microsoft apps`.
+**Microsoft Store reads**, run as `rollout <command>`: `microsoft apps`,
+`microsoft listing`, `microsoft images`, `microsoft trailers`,
+`microsoft details`, `microsoft submission status`.
+
+**Microsoft Store writes** (preview then confirm): `microsoft listing set`,
+`microsoft listing sync`, `microsoft images upload`, `microsoft images reorder`,
+`microsoft images delete`, `microsoft trailers upload`,
+`microsoft trailers reorder`, `microsoft trailers delete`,
+`microsoft details set`.
 
 **Writes** (preview then confirm): `upload`, `release create`, `release update`,
 `release halt`, `release resume`, `release complete`, `promote`, `testers set`,

@@ -74,6 +74,11 @@ func runPlayWrite[A any](cmd *cobra.Command, args A, handler func(context.Contex
 	if err != nil {
 		return err
 	}
+	return printWriteResult(cmd, res)
+}
+
+// printWriteResult renders a write result for any platform's CLI.
+func printWriteResult(cmd *cobra.Command, res WriteResult) error {
 	if err := printJSON(cmd.OutOrStdout(), res); err != nil {
 		return err
 	}
