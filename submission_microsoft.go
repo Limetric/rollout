@@ -429,7 +429,7 @@ func (s MicrosoftAppState) completeness() string {
 // readPublished loads the published submission for a read. The submission is
 // nil, with a message in the state, for an app that was never published. Without
 // a flight ID it is the app's own submission.
-func (c *MicrosoftClient) readPublished(ctx context.Context, appID string, flightID *string) (MicrosoftAppState, microsoftSubmission, error) {
+func (c *MicrosoftClient) readPublished(ctx context.Context, appID string, flightID microsoftFlightID) (MicrosoftAppState, microsoftSubmission, error) {
 	scope, err := resolveMicrosoftScope(appID, flightID)
 	if err != nil {
 		return MicrosoftAppState{}, nil, err

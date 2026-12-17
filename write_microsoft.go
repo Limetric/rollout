@@ -174,7 +174,7 @@ func (c *MicrosoftClient) applySubmission(ctx context.Context, payload microsoft
 		return nil, errors.New("the published version changed since the preview" + microsoftStale)
 	}
 	if err := base.checkAudience(payload.Flights); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w%s", err, microsoftStale)
 	}
 	if err := base.accepts(payload.Edits); err != nil {
 		return nil, err
@@ -198,6 +198,14 @@ func (c *MicrosoftClient) applySubmission(ctx context.Context, payload microsoft
 	outcome := &applyOutcome{EditID: draftID}
 
 	if err := c.prepareDraft(ctx, payload, base.sub, draft, archive); err != nil {
+		return outcome, c.discardDraft(ctx, payload.microsoftScope, draftID, err)
+	}
+	// Uploading can take long enough for somebody to change the flights.
+	err = c.loadAudience(ctx, &base.microsoftProduct)
+	if err == nil {
+		err = base.checkAudience(payload.Flights)
+	}
+	if err != nil {
 		return outcome, c.discardDraft(ctx, payload.microsoftScope, draftID, err)
 	}
 	committed, err := c.commitSubmission(ctx, payload.microsoftScope, draftID)

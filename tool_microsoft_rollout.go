@@ -40,8 +40,8 @@ func (r microsoftRollout) describe() MicrosoftRolloutState {
 
 // MicrosoftRolloutArgs reads the rollout of an app.
 type MicrosoftRolloutArgs struct {
-	AppID    string  `json:"app_id" jsonschema:"the Store ID of the app, such as 9NBLGGH4R315"`
-	FlightID *string `json:"flight_id,omitempty" jsonschema:"the ID of a package flight, to act on its packages instead of the app's own"`
+	AppID    string            `json:"app_id" jsonschema:"the Store ID of the app, such as 9NBLGGH4R315"`
+	FlightID microsoftFlightID `json:"flight_id,omitempty" jsonschema:"the ID of a package flight, to act on its packages instead of the app's own"`
 }
 
 // MicrosoftRolloutResult is the rollout of the published submission.
@@ -125,7 +125,7 @@ func (p microsoftRolloutPayload) done(now microsoftRollout) bool {
 }
 
 // changeRollout previews one change to the running rollout.
-func (c *MicrosoftClient) changeRollout(ctx context.Context, tool, appID string, flightID *string, action string, percentage float64) (WriteResult, error) {
+func (c *MicrosoftClient) changeRollout(ctx context.Context, tool, appID string, flightID microsoftFlightID, action string, percentage float64) (WriteResult, error) {
 	scope, err := resolveMicrosoftScope(appID, flightID)
 	if err != nil {
 		return WriteResult{}, err
@@ -219,7 +219,7 @@ func (c *MicrosoftClient) applyRollout(ctx context.Context, payload microsoftRol
 		return nil, err
 	}
 	if err := product.checkAudience(payload.Flights); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w%s", err, microsoftStale)
 	}
 	path := payload.submissionPath(payload.SubmissionID)
 	var query url.Values
@@ -277,10 +277,10 @@ func (c *MicrosoftClient) awaitRollout(ctx context.Context, payload microsoftRol
 
 // MicrosoftUpdateRolloutArgs changes how many customers get the new packages.
 type MicrosoftUpdateRolloutArgs struct {
-	AppID      string  `json:"app_id" jsonschema:"the Store ID of the app, such as 9NBLGGH4R315"`
-	FlightID   *string `json:"flight_id,omitempty" jsonschema:"the ID of a package flight, to act on its packages instead of the app's own"`
-	Percentage float64 `json:"percentage" jsonschema:"the percentage of people with the app who get the new packages, from 1 to 100"`
-	Confirm    string  `json:"confirm,omitempty" jsonschema:"a confirm token returned by a previous preview call; omit to preview"`
+	AppID      string            `json:"app_id" jsonschema:"the Store ID of the app, such as 9NBLGGH4R315"`
+	FlightID   microsoftFlightID `json:"flight_id,omitempty" jsonschema:"the ID of a package flight, to act on its packages instead of the app's own"`
+	Percentage float64           `json:"percentage" jsonschema:"the percentage of people with the app who get the new packages, from 1 to 100"`
+	Confirm    string            `json:"confirm,omitempty" jsonschema:"a confirm token returned by a previous preview call; omit to preview"`
 }
 
 func runMicrosoftUpdateRollout(ctx context.Context, c *MicrosoftClient, args MicrosoftUpdateRolloutArgs) (WriteResult, error) {
@@ -296,9 +296,9 @@ func runMicrosoftUpdateRollout(ctx context.Context, c *MicrosoftClient, args Mic
 
 // MicrosoftEndRolloutArgs halts or finalizes a rollout.
 type MicrosoftEndRolloutArgs struct {
-	AppID    string  `json:"app_id" jsonschema:"the Store ID of the app, such as 9NBLGGH4R315"`
-	FlightID *string `json:"flight_id,omitempty" jsonschema:"the ID of a package flight, to act on its packages instead of the app's own"`
-	Confirm  string  `json:"confirm,omitempty" jsonschema:"a confirm token returned by a previous preview call; omit to preview"`
+	AppID    string            `json:"app_id" jsonschema:"the Store ID of the app, such as 9NBLGGH4R315"`
+	FlightID microsoftFlightID `json:"flight_id,omitempty" jsonschema:"the ID of a package flight, to act on its packages instead of the app's own"`
+	Confirm  string            `json:"confirm,omitempty" jsonschema:"a confirm token returned by a previous preview call; omit to preview"`
 }
 
 func runMicrosoftHaltRollout(ctx context.Context, c *MicrosoftClient, args MicrosoftEndRolloutArgs) (WriteResult, error) {

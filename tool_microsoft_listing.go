@@ -50,7 +50,7 @@ func (r MicrosoftListingResult) tableRows() ([]json.RawMessage, []string) {
 }
 
 func runMicrosoftListing(ctx context.Context, c *MicrosoftClient, args MicrosoftListingArgs) (MicrosoftListingResult, error) {
-	state, sub, err := c.readPublished(ctx, args.AppID, nil)
+	state, sub, err := c.readPublished(ctx, args.AppID, "")
 	if err != nil {
 		return MicrosoftListingResult{}, toolError("listing", err)
 	}

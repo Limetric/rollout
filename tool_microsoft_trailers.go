@@ -88,7 +88,7 @@ func (r MicrosoftTrailersResult) tableRows() ([]json.RawMessage, []string) {
 }
 
 func runMicrosoftTrailers(ctx context.Context, c *MicrosoftClient, args MicrosoftTrailersArgs) (MicrosoftTrailersResult, error) {
-	state, sub, err := c.readPublished(ctx, args.AppID, nil)
+	state, sub, err := c.readPublished(ctx, args.AppID, "")
 	if err != nil {
 		return MicrosoftTrailersResult{}, toolError("trailers", err)
 	}

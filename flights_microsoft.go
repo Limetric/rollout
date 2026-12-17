@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -22,26 +23,45 @@ type microsoftScope struct {
 	FlightID string `json:"flight_id,omitempty"`
 }
 
-// resolveMicrosoftScope validates the IDs, which become part of a URL path. Only
-// a flight ID that was never given means the app itself. An empty one comes from
-// a lookup that failed or a variable that is not set, and taking it for the app
+// microsoftFlightID is the optional flight ID in the arguments of a tool. Leaving
+// it out means the app itself. An empty or null one is refused: it comes from a
+// lookup that failed or a variable that is not set, and taking it for the app
 // would turn an update for a few testers into one for every customer.
-func resolveMicrosoftScope(appID string, flightID *string) (microsoftScope, error) {
+//
+// Its schema is that of a plain string, which does not allow null either.
+type microsoftFlightID string
+
+// Set, String and Type make it a flag.
+func (id *microsoftFlightID) Set(value string) error {
+	if value = strings.TrimSpace(value); value == "" {
+		return errors.New("the flight ID is empty — pass the ID of a flight, or leave it out to act on the app itself")
+	}
+	*id = microsoftFlightID(value)
+	return nil
+}
+
+func (id *microsoftFlightID) String() string { return string(*id) }
+func (id *microsoftFlightID) Type() string   { return "string" }
+
+func (id *microsoftFlightID) UnmarshalJSON(data []byte) error {
+	// null leaves value empty.
+	var value string
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	return id.Set(value)
+}
+
+// resolveMicrosoftScope validates the IDs, which become part of a URL path.
+func resolveMicrosoftScope(appID string, flightID microsoftFlightID) (microsoftScope, error) {
 	appID, err := resolveMicrosoftAppID(appID)
 	if err != nil {
 		return microsoftScope{}, err
 	}
-	if flightID == nil {
-		return microsoftScope{AppID: appID}, nil
+	if flightID != "" && !guidPattern.MatchString(string(flightID)) {
+		return microsoftScope{}, fmt.Errorf("%q is not a flight ID — `rollout microsoft flights --app %s` lists them", string(flightID), appID)
 	}
-	id := strings.TrimSpace(*flightID)
-	if id == "" {
-		return microsoftScope{}, errors.New("the flight ID is empty — pass the ID of a flight, or leave it out to act on the app itself")
-	}
-	if !guidPattern.MatchString(id) {
-		return microsoftScope{}, fmt.Errorf("%q is not a flight ID — `rollout microsoft flights --app %s` lists them", id, appID)
-	}
-	return microsoftScope{AppID: appID, FlightID: id}, nil
+	return microsoftScope{AppID: appID, FlightID: string(flightID)}, nil
 }
 
 func (s microsoftScope) path() string {
@@ -176,10 +196,10 @@ func (c *MicrosoftClient) loadAudience(ctx context.Context, product *microsoftPr
 	return nil
 }
 
-// checkAudience refuses a confirmation whose preview named another audience.
+// checkAudience compares the audience with the one that a preview named.
 func (p microsoftProduct) checkAudience(previewed []microsoftFlight) error {
 	if !sameFlights(p.flights, previewed) {
-		return errors.New("the groups or ranks of the app's flights changed since the preview, and with them who gets these packages" + microsoftStale)
+		return errors.New("the groups or ranks of the app's flights changed since the preview, and with them who gets these packages")
 	}
 	return nil
 }

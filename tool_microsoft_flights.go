@@ -218,10 +218,11 @@ func runMicrosoftDeleteFlight(ctx context.Context, c *MicrosoftClient, args Micr
 	if args.Confirm != "" {
 		return applyConfirmed(ctx, c, tool, args.Confirm)
 	}
-	if strings.TrimSpace(args.FlightID) == "" {
+	flightID := microsoftFlightID(strings.TrimSpace(args.FlightID))
+	if flightID == "" {
 		return WriteResult{}, errors.New("a flight ID is required — pass --flight with one that `rollout microsoft flights` lists")
 	}
-	scope, err := resolveMicrosoftScope(args.AppID, &args.FlightID)
+	scope, err := resolveMicrosoftScope(args.AppID, flightID)
 	if err != nil {
 		return WriteResult{}, err
 	}

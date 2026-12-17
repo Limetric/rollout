@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 const testFlightID = "43e448df-97c9-4a43-a0bc-2a445e736bcd"
@@ -96,7 +98,7 @@ func TestMicrosoftFlightPackages(t *testing.T) {
 	t.Run("an update", func(t *testing.T) {
 		f := newFlightFake(t)
 		res := preview(f, runMicrosoftUploadPackages, MicrosoftUploadPackagesArgs{
-			AppID: testAppID, FlightID: new(testFlightID), Files: []string{writePackage(t, "a.msix", msix(t, "2.0.0.0", "x64"))}, Replace: []int{1},
+			AppID: testAppID, FlightID: testFlightID, Files: []string{writePackage(t, "a.msix", msix(t, "2.0.0.0", "x64"))}, Replace: []int{1},
 		})
 		for _, want := range []string{
 			`Update the packages of the flight "Beta" of Contoso`, "REMOVE contoso.appx", "keep contoso-x86.appx",
@@ -133,7 +135,7 @@ func TestMicrosoftFlightPackages(t *testing.T) {
 		f.firstDraft = decodeSubmission(t, `{"targetPublishMode": "Manual", "visibility": "Public", "packageDeliveryOptions": {"isMandatoryUpdate": false},
 			"applicationPackages": [{"fileName": "old.msix", "fileStatus": "Uploaded"}]}`)
 		res := preview(f, runMicrosoftUploadPackages, MicrosoftUploadPackagesArgs{
-			AppID: testAppID, FlightID: new(testFlightID), Files: []string{writePackage(t, "a.msix", msix(t, "2.0.0.0", "x64"))}, RolloutPercentage: 25,
+			AppID: testAppID, FlightID: testFlightID, Files: []string{writePackage(t, "a.msix", msix(t, "2.0.0.0", "x64"))}, RolloutPercentage: 25,
 		})
 		for _, want := range []string{"every device the app supports", "25% of the people in the flight", "creates the first submission"} {
 			if !strings.Contains(res.Preview, want) {
@@ -147,7 +149,7 @@ func TestMicrosoftFlightPackages(t *testing.T) {
 	})
 	t.Run("a failure leaves no draft", func(t *testing.T) {
 		f := newFlightFake(t)
-		res := preview(f, runMicrosoftDeletePackages, MicrosoftDeletePackagesArgs{AppID: testAppID, FlightID: new(testFlightID), Positions: []int{1}})
+		res := preview(f, runMicrosoftDeletePackages, MicrosoftDeletePackagesArgs{AppID: testAppID, FlightID: testFlightID, Positions: []int{1}})
 		f.intercept = func(w http.ResponseWriter, r *http.Request, _ string) bool {
 			if r.Method != http.MethodPut {
 				return false
@@ -161,7 +163,7 @@ func TestMicrosoftFlightPackages(t *testing.T) {
 	})
 	t.Run("the last package stays", func(t *testing.T) {
 		f := newFlightFake(t)
-		if _, err := runMicrosoftDeletePackages(t.Context(), f.client, MicrosoftDeletePackagesArgs{AppID: testAppID, FlightID: new(testFlightID), Positions: []int{1, 2}}); err == nil || !strings.Contains(err.Error(), "flights delete") {
+		if _, err := runMicrosoftDeletePackages(t.Context(), f.client, MicrosoftDeletePackagesArgs{AppID: testAppID, FlightID: testFlightID, Positions: []int{1, 2}}); err == nil || !strings.Contains(err.Error(), "flights delete") {
 			t.Errorf("error = %v", err)
 		}
 	})
@@ -172,11 +174,11 @@ func TestMicrosoftFlightPackages(t *testing.T) {
 func TestMicrosoftFlightAudienceIsBound(t *testing.T) {
 	writes := map[string]func(f *submissionFake) WriteResult{
 		"packages": func(f *submissionFake) WriteResult {
-			return preview(f, runMicrosoftDeletePackages, MicrosoftDeletePackagesArgs{AppID: testAppID, FlightID: new(testFlightID), Positions: []int{1}})
+			return preview(f, runMicrosoftDeletePackages, MicrosoftDeletePackagesArgs{AppID: testAppID, FlightID: testFlightID, Positions: []int{1}})
 		},
 		"rollout": func(f *submissionFake) WriteResult {
 			f.setRollout(true, 10, microsoftRolloutInProgress)
-			return preview(f, runMicrosoftUpdateRollout, MicrosoftUpdateRolloutArgs{AppID: testAppID, FlightID: new(testFlightID), Percentage: 50})
+			return preview(f, runMicrosoftUpdateRollout, MicrosoftUpdateRolloutArgs{AppID: testAppID, FlightID: testFlightID, Percentage: 50})
 		},
 	}
 	changes := map[string]func(f *submissionFake){
@@ -203,18 +205,38 @@ func TestMicrosoftFlightAudienceIsBound(t *testing.T) {
 	}
 }
 
+// TestMicrosoftFlightAudienceChangesDuringUpload drops a higher flight while the
+// packages travel, which moves its people to this one.
+func TestMicrosoftFlightAudienceChangesDuringUpload(t *testing.T) {
+	f := newFlightFake(t)
+	res := preview(f, runMicrosoftUploadPackages, MicrosoftUploadPackagesArgs{AppID: testAppID, FlightID: testFlightID, Files: []string{writePackage(t, "a.msix", msix(t, "2.0.0.0", "x64"))}})
+	f.intercept = func(_ http.ResponseWriter, _ *http.Request, call string) bool {
+		if strings.HasPrefix(call, "BLOB") {
+			f.otherFlights = nil
+		}
+		return false
+	}
+	_, err := f.confirm(res.ConfirmToken)
+	if err == nil || !strings.Contains(err.Error(), "groups or ranks of the app's flights changed") || !strings.Contains(err.Error(), "the draft was deleted") || f.draft != nil {
+		t.Errorf("error = %v, draft = %v", err, f.draft)
+	}
+	if slices.ContainsFunc(f.calls, func(call string) bool { return strings.HasSuffix(call, "/commit") }) {
+		t.Errorf("calls = %v", f.calls)
+	}
+}
+
 func TestMicrosoftFlightRollout(t *testing.T) {
 	f := newFlightFake(t)
 	f.setRollout(true, 10, microsoftRolloutInProgress)
-	state, err := runMicrosoftRollout(t.Context(), f.client, MicrosoftRolloutArgs{AppID: testAppID, FlightID: new(testFlightID)})
+	state, err := runMicrosoftRollout(t.Context(), f.client, MicrosoftRolloutArgs{AppID: testAppID, FlightID: testFlightID})
 	if err != nil || state.FlightName != "Beta" || state.Percentage != 10 || state.Message != "the flight takes no other update until the rollout is finalized or halted" {
 		t.Errorf("rollout = %+v, %v", state, err)
 	}
-	_, err = runMicrosoftUploadPackages(t.Context(), f.client, MicrosoftUploadPackagesArgs{AppID: testAppID, FlightID: new(testFlightID), Files: []string{writePackage(t, "a.msix", msix(t, "2.0.0.0", "x64"))}})
+	_, err = runMicrosoftUploadPackages(t.Context(), f.client, MicrosoftUploadPackagesArgs{AppID: testAppID, FlightID: testFlightID, Files: []string{writePackage(t, "a.msix", msix(t, "2.0.0.0", "x64"))}})
 	if err == nil || !strings.Contains(err.Error(), "rollout finalize --app "+testAppID+" --flight "+testFlightID) {
 		t.Errorf("error = %v", err)
 	}
-	res := preview(f, runMicrosoftFinalizeRollout, MicrosoftEndRolloutArgs{AppID: testAppID, FlightID: new(testFlightID)})
+	res := preview(f, runMicrosoftFinalizeRollout, MicrosoftEndRolloutArgs{AppID: testAppID, FlightID: testFlightID})
 	if !strings.Contains(res.Preview, "EVERYBODY in the flight gets the new packages") {
 		t.Errorf("preview = %s", res.Preview)
 	}
@@ -234,21 +256,21 @@ func TestMicrosoftFlightReads(t *testing.T) {
 	if beta := got.Flights[0]; beta.FlightID != testFlightID || beta.RankHigherThan != "Alpha" || beta.PublishedSubmissionID != "100" || strings.Join(beta.GroupIDs, " ") != "11 12" {
 		t.Errorf("flight = %+v", beta)
 	}
-	packages, err := runMicrosoftPackages(t.Context(), f.client, MicrosoftPackagesArgs{AppID: testAppID, FlightID: new(testFlightID)})
+	packages, err := runMicrosoftPackages(t.Context(), f.client, MicrosoftPackagesArgs{AppID: testAppID, FlightID: testFlightID})
 	if err != nil || len(packages.Packages) != 2 || packages.FlightName != "Beta" {
 		t.Errorf("packages = %+v, %v", packages, err)
 	}
-	status, err := runMicrosoftSubmissionStatus(t.Context(), f.client, MicrosoftSubmissionStatusArgs{AppID: testAppID, FlightID: new(testFlightID)})
+	status, err := runMicrosoftSubmissionStatus(t.Context(), f.client, MicrosoftSubmissionStatusArgs{AppID: testAppID, FlightID: testFlightID})
 	if err != nil || status.SubmissionID != "100" || status.Stage != "published" || status.FlightID != testFlightID {
 		t.Errorf("status = %+v, %v", status, err)
 	}
 
 	f.published = nil
-	packages, err = runMicrosoftPackages(t.Context(), f.client, MicrosoftPackagesArgs{AppID: testAppID, FlightID: new(testFlightID)})
+	packages, err = runMicrosoftPackages(t.Context(), f.client, MicrosoftPackagesArgs{AppID: testAppID, FlightID: testFlightID})
 	if err != nil || packages.Message != "this flight has no published version yet" {
 		t.Errorf("packages of a new flight = %+v, %v", packages, err)
 	}
-	status, err = runMicrosoftSubmissionStatus(t.Context(), f.client, MicrosoftSubmissionStatusArgs{AppID: testAppID, FlightID: new(testFlightID)})
+	status, err = runMicrosoftSubmissionStatus(t.Context(), f.client, MicrosoftSubmissionStatusArgs{AppID: testAppID, FlightID: testFlightID})
 	if err != nil || !strings.Contains(status.Message, "packages upload --app "+testAppID+" --flight "+testFlightID) {
 		t.Errorf("status of a new flight = %+v, %v", status, err)
 	}
@@ -257,8 +279,8 @@ func TestMicrosoftFlightReads(t *testing.T) {
 	if got, err = runMicrosoftFlights(t.Context(), f.client, MicrosoftFlightsArgs{AppID: testAppID}); err != nil || got.Message != "this app has no package flights" {
 		t.Errorf("flights = %+v, %v", got, err)
 	}
-	for flight, want := range map[string]string{testFlightID: "has no flight", "Beta": "is not a flight ID", "": "flight ID is empty", " ": "flight ID is empty"} {
-		if _, err := runMicrosoftPackages(t.Context(), f.client, MicrosoftPackagesArgs{AppID: testAppID, FlightID: &flight}); err == nil || !strings.Contains(err.Error(), want) {
+	for flight, want := range map[string]string{testFlightID: "has no flight", "Beta": "is not a flight ID"} {
+		if _, err := runMicrosoftPackages(t.Context(), f.client, MicrosoftPackagesArgs{AppID: testAppID, FlightID: microsoftFlightID(flight)}); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: error = %v", flight, err)
 		}
 	}
@@ -434,24 +456,28 @@ func TestMicrosoftFlightAnswers(t *testing.T) {
 }
 
 // TestMicrosoftEmptyFlightOverMCP is an agent passing on a lookup that found
-// nothing, which the arguments have to tell from no flight at all.
+// nothing. Only leaving the ID out may mean the app itself.
 func TestMicrosoftEmptyFlightOverMCP(t *testing.T) {
 	f := newPackageFake(t)
-	file, err := json.Marshal(writePackage(t, "a.msix", msix(t, "2.0.0.0", "x64")))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for flight, want := range map[string]string{``: "", `"flight_id": "",`: "flight ID is empty", `"flight_id": " ",`: "flight ID is empty"} {
-		var args MicrosoftUploadPackagesArgs
-		if err := json.Unmarshal([]byte(`{`+flight+`"app_id": "`+testAppID+`", "files": [`+string(file)+`]}`), &args); err != nil {
-			t.Fatal(err)
+	session := connectTestMCP(t, func(_ context.Context, server *mcp.Server) error {
+		addTool(&toolRegistrar{server: server, prefix: "microsoft_"}, f.client, "upload_packages", "test", runMicrosoftUploadPackages)
+		return nil
+	})
+	path := writePackage(t, "a.msix", msix(t, "2.0.0.0", "x64"))
+	for name, flight := range map[string]any{"null": nil, "empty": "", "blank": " ", "left out": false} {
+		args := map[string]any{"app_id": testAppID, "files": []string{path}, "flight_id": flight}
+		if name == "left out" {
+			delete(args, "flight_id")
 		}
-		res, err := runMicrosoftUploadPackages(t.Context(), f.client, args)
-		if want == "" && err == nil && strings.Contains(res.Preview, "EVERY customer") {
-			continue
+		res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "microsoft_upload_packages", Arguments: args})
+		refused := err != nil || res.IsError
+		if refused != (name != "left out") {
+			t.Errorf("%s: result = %+v, %v", name, res, err)
 		}
-		if want == "" || err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("%s: result = %+v, %v", flight, res, err)
+		// The type holds without the schema, too.
+		var id microsoftFlightID
+		if data, err := json.Marshal(flight); err != nil || json.Unmarshal(data, &id) == nil {
+			t.Errorf("%s: decoded as %q, %v", name, id, err)
 		}
 	}
 }

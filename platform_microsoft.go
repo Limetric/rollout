@@ -79,23 +79,9 @@ func addMicrosoftAppFlag(cmd *cobra.Command, dst *string) {
 	cmd.Flags().StringVar(dst, "app", "", "Store ID of the app, as rollout microsoft apps lists it")
 }
 
-// optionalString is a flag that stays nil unless it was given, so that an empty
-// value can be told from none.
-type optionalString struct{ dst **string }
-
-func (o optionalString) Set(v string) error { *o.dst = &v; return nil }
-func (o optionalString) Type() string       { return "string" }
-
-func (o optionalString) String() string {
-	if o.dst == nil || *o.dst == nil {
-		return ""
-	}
-	return **o.dst
-}
-
 // addMicrosoftFlightFlag registers --flight.
-func addMicrosoftFlightFlag(cmd *cobra.Command, dst **string) {
-	cmd.Flags().Var(optionalString{dst}, "flight", "ID of a package flight, as rollout microsoft flights lists it (default: the app's own packages)")
+func addMicrosoftFlightFlag(cmd *cobra.Command, dst *microsoftFlightID) {
+	cmd.Flags().Var(dst, "flight", "ID of a package flight, as rollout microsoft flights lists it (default: the app's own packages)")
 }
 
 // refuseEmptyFlags rejects --flag "". The handler cannot tell it from a flag
