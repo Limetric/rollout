@@ -45,6 +45,9 @@ type microsoftImageItem struct {
 	Keep    int            `json:"keep,omitempty"`
 	File    *microsoftFile `json:"file,omitempty"`
 	Caption string         `json:"caption,omitempty"`
+	// SetCaption gives a kept image the caption above. Without it, the caption
+	// stays as it is.
+	SetCaption bool `json:"set_caption,omitempty"`
 }
 
 // microsoftTrailerItem is either an existing trailer, by position, or a new one.
@@ -187,7 +190,13 @@ func arrangeImages(images []any, kind string, items []microsoftImageItem) ([]any
 			return nil, fmt.Errorf("%s image %d is not there to keep", kind, item.Keep)
 		}
 		kept[item.Keep] = true
-		out = append(out, current[item.Keep-1])
+		image := current[item.Keep-1]
+		if item.SetCaption {
+			captioned := maps.Clone(jsonObject(image))
+			captioned["description"] = item.Caption
+			image = captioned
+		}
+		out = append(out, image)
 	}
 	for i, item := range current {
 		if !kept[i+1] {
@@ -412,6 +421,9 @@ func describeImageSet(locale, kind string, images []any, items []microsoftImageI
 		line := fmt.Sprintf("  %d. keep %s", i+1, current[item.Keep-1].label())
 		if item.Keep != i+1 {
 			line += fmt.Sprintf(" (was %d)", item.Keep)
+		}
+		if item.SetCaption {
+			line += ", caption " + truncate(item.Caption, 60)
 		}
 		out = append(out, line)
 	}

@@ -177,8 +177,9 @@ func runMicrosoftUploadTrailer(ctx context.Context, c *MicrosoftClient, args Mic
 	if len(items) > maxMicrosoftTrailers {
 		return WriteResult{}, fmt.Errorf("the app would have %d trailers; the Store takes %d", len(items), maxMicrosoftTrailers)
 	}
-	for _, existing := range jsonList(base.sub["trailers"]) {
-		if jsonText(jsonObject(existing)["videoFileName"]) == item.Video.Name {
+	for i, existing := range jsonList(base.sub["trailers"]) {
+		// The same video may take over its own place, with a new title.
+		if i+1 != args.Replace && jsonText(jsonObject(existing)["videoFileName"]) == item.Video.Name {
 			return WriteResult{}, fmt.Errorf("%q is already one of the app's trailers", args.Video)
 		}
 	}

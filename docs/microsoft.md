@@ -231,7 +231,8 @@ rollout microsoft listing sync --app 9NBLGGH4R315 --dir metadata/microsoft --ima
   logo, replaces the published one without that flag.
 - `--add-locales` creates listings for new locales. Each needs `title.txt`,
   `description.txt` and a screenshot.
-- Captions and trailers have their own commands.
+- Captions and trailers have their own commands. An image that stays keeps its
+  caption.
 - The API gives no hash for a published image. `rollout` puts part of the hash in
   the name of each file it uploads, and a later sync recognizes it by that. An
   image uploaded in Partner Center counts as different, so the first sync with

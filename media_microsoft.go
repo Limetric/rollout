@@ -215,6 +215,11 @@ func (i MicrosoftImage) label() string {
 	return fmt.Sprintf("%s (position %d)", i.FileName, i.Position)
 }
 
+// holds reports whether a published image is known to have the file's content.
+func (i MicrosoftImage) holds(file *microsoftFile) bool {
+	return strings.Contains(strings.ToLower(i.FileName), contentTag(file.SHA256))
+}
+
 // imagesOfType lists one type's images in order.
 func imagesOfType(images []any, kind string) []MicrosoftImage {
 	var out []MicrosoftImage

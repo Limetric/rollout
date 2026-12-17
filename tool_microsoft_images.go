@@ -157,11 +157,13 @@ func runMicrosoftUploadImages(ctx context.Context, c *MicrosoftClient, args Micr
 	if args.ReplaceAll {
 		items = nil
 	}
+	var staged []*microsoftFile
 	for i, path := range args.Files {
 		file, err := stageMicrosoftImage(path, set.locale, set.rule)
 		if err != nil {
 			return WriteResult{}, err
 		}
+		staged = append(staged, file)
 		item := microsoftImageItem{File: file}
 		if len(args.Captions) > 0 {
 			item.Caption = args.Captions[i]
@@ -170,12 +172,27 @@ func runMicrosoftUploadImages(ctx context.Context, c *MicrosoftClient, args Micr
 			return WriteResult{}, fmt.Errorf("%s %s: %q: %w", set.locale, set.rule.kind, path, err)
 		}
 		if len(args.Replace) > 0 {
-			items[args.Replace[i]-1] = item
+			at := args.Replace[i]
+			if set.current[at-1].holds(file) {
+				// Replacing an image with itself can only be about its caption.
+				item = microsoftImageItem{Keep: at, SetCaption: len(args.Captions) > 0, Caption: item.Caption}
+			}
+			items[at-1] = item
 		} else {
 			items = append(items, item)
 		}
 	}
-	if err := checkDuplicates(items); err != nil {
+	for _, item := range items {
+		if item.Keep == 0 || item.SetCaption {
+			continue
+		}
+		for i, file := range staged {
+			if set.current[item.Keep-1].holds(file) && !slices.Contains(args.Replace, item.Keep) {
+				return WriteResult{}, fmt.Errorf("%s %s: %q is already there at position %d", set.locale, set.rule.kind, args.Files[i], item.Keep)
+			}
+		}
+	}
+	if err := checkDuplicates(staged); err != nil {
 		return WriteResult{}, fmt.Errorf("%s %s: %w", set.locale, set.rule.kind, err)
 	}
 	if err := set.rule.checkCount(set.locale, len(items)); err != nil {
@@ -186,16 +203,13 @@ func runMicrosoftUploadImages(ctx context.Context, c *MicrosoftClient, args Micr
 
 // checkDuplicates refuses the same content twice in one set, which would also
 // give two entries the same file name.
-func checkDuplicates(items []microsoftImageItem) error {
+func checkDuplicates(files []*microsoftFile) error {
 	seen := map[string]string{}
-	for _, item := range items {
-		if item.File == nil {
-			continue
+	for _, file := range files {
+		if other, ok := seen[file.SHA256]; ok {
+			return fmt.Errorf("%q and %q are the same image", other, file.Path)
 		}
-		if other, ok := seen[item.File.Name]; ok {
-			return fmt.Errorf("%q and %q are the same image", other, item.File.Path)
-		}
-		seen[item.File.Name] = item.File.Path
+		seen[file.SHA256] = file.Path
 	}
 	return nil
 }

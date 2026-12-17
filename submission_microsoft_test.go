@@ -839,6 +839,45 @@ func TestMicrosoftImageRules(t *testing.T) {
 	}
 }
 
+// TestMicrosoftRecognizesItsOwnUploads starts from an app whose second
+// screenshot came from an earlier upload.
+func TestMicrosoftRecognizesItsOwnUploads(t *testing.T) {
+	f := newSubmissionFake(t)
+	dir := t.TempDir()
+	shot := writePNG(t, filepath.Join(dir, "en-us/images/Screenshot/1.png"), 1920, 1080, "shot")
+	rule, _ := microsoftImageRuleFor("Screenshot")
+	staged, err := stageMicrosoftImage(shot, "en-us", rule)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jsonObject(jsonList(f.published.baseListing("en-us")["images"])[2])["fileName"] = staged.Name
+	args := MicrosoftUploadImagesArgs{AppID: testAppID, Locale: "en-us", Type: "Screenshot", Files: []string{shot}}
+
+	if _, err := runMicrosoftUploadImages(t.Context(), f.client, args); err == nil || !strings.Contains(err.Error(), "already there at position 2") {
+		t.Errorf("uploading it again = %v", err)
+	}
+	// In its own place, it is a way to change the caption.
+	args.Replace = []int{2}
+	if res, err := runMicrosoftUploadImages(t.Context(), f.client, args); err != nil || res.ConfirmToken != "" {
+		t.Errorf("replacing it with itself = %+v, %v", res, err)
+	}
+	args.Captions = []string{"New caption"}
+	res := preview(f, runMicrosoftUploadImages, args)
+	if !strings.Contains(res.Preview, `caption "New caption"`) {
+		t.Errorf("preview:\n%s", res.Preview)
+	}
+	f.mustConfirm(res.ConfirmToken)
+	if diff := imagesOfType(jsonList(f.draft.baseListing("en-us")["images"]), "Screenshot"); diff[1].Caption != "New caption" || diff[1].FileName != staged.Name || f.archive != nil {
+		t.Errorf("images = %+v, archive = %v", diff, f.archive)
+	}
+
+	f.draft, f.calls = nil, nil
+	writePNG(t, filepath.Join(dir, "en-us/images/Screenshot/2.png"), 1920, 1080, "shot")
+	if _, err := runMicrosoftSyncListing(t.Context(), f.client, MicrosoftSyncListingArgs{AppID: testAppID, Dir: dir, Images: true}); err == nil || !strings.Contains(err.Error(), "are the same image") {
+		t.Errorf("syncing a duplicate = %v", err)
+	}
+}
+
 func TestMicrosoftChangedFileIsRefused(t *testing.T) {
 	f := newSubmissionFake(t)
 	path := writePNG(t, filepath.Join(t.TempDir(), "a.png"), 1920, 1080, "before")
@@ -939,6 +978,20 @@ func TestMicrosoftTrailers(t *testing.T) {
 		if first := readTrailer(jsonList(f.draft["trailers"])[0], 1); first.VideoFile != "second.mp4" {
 			t.Errorf("first trailer = %+v", first)
 		}
+	})
+	t.Run("same video, new title", func(t *testing.T) {
+		f := newSubmissionFake(t)
+		staged, err := stageMicrosoftVideo(video)
+		if err != nil {
+			t.Fatal(err)
+		}
+		jsonObject(jsonList(f.published["trailers"])[0])["videoFileName"] = staged.Name
+		again := upload
+		if _, err := runMicrosoftUploadTrailer(t.Context(), f.client, again); err == nil || !strings.Contains(err.Error(), "already one of the app's trailers") {
+			t.Errorf("error = %v", err)
+		}
+		again.Replace, again.Locales = 1, []string{"en-us", "de-de"}
+		preview(f, runMicrosoftUploadTrailer, again)
 	})
 	t.Run("rules", func(t *testing.T) {
 		f := newSubmissionFake(t)

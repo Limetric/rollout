@@ -261,15 +261,17 @@ func planMicrosoftLocale(edits *microsoftEdits, sub microsoftSubmission, dir mic
 // recognized, and one that came from Partner Center counts as different.
 func planMicrosoftImages(locale string, rule microsoftImageRule, current []MicrosoftImage, files []string, deleteMissing bool) ([]microsoftImageItem, error) {
 	var items []microsoftImageItem
+	var staged []*microsoftFile
 	kept := map[int]bool{}
 	for _, path := range files {
 		file, err := stageMicrosoftImage(path, locale, rule)
 		if err != nil {
 			return nil, err
 		}
+		staged = append(staged, file)
 		item := microsoftImageItem{File: file}
 		for _, image := range current {
-			if !kept[image.Position] && strings.Contains(strings.ToLower(image.FileName), contentTag(file.SHA256)) {
+			if !kept[image.Position] && image.holds(file) {
 				item = microsoftImageItem{Keep: image.Position}
 				kept[image.Position] = true
 				break
@@ -277,7 +279,7 @@ func planMicrosoftImages(locale string, rule microsoftImageRule, current []Micro
 		}
 		items = append(items, item)
 	}
-	if err := checkDuplicates(items); err != nil {
+	if err := checkDuplicates(staged); err != nil {
 		return nil, fmt.Errorf("%s %s: %w", locale, rule.kind, err)
 	}
 	// A type that holds one image is a slot: a new file takes it over.
