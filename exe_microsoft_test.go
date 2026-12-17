@@ -1328,6 +1328,24 @@ func TestExeDetailsKeepUnknownFields(t *testing.T) {
 	})
 }
 
+// A property that the draft has no value for yet can be set like any other.
+func TestExeDetailsWithoutAValue(t *testing.T) {
+	f := newExeFake(t)
+	declarations := jsonObject(f.draft.Properties["productDeclarations"])
+	delete(declarations, "accessibilitySupport")
+	declarations["penAndInkSupport"] = nil
+	for _, key := range []string{"isPrivacyPolicyRequired", "webSite", "isSystemFeatureRequired"} {
+		delete(f.draft.Properties, key)
+	}
+	delete(f.draft.Availability, "enableInFutureMarkets")
+	yes, no := true, false
+	f.mustApply(previewExe(f, runExeUpdateDetails, ExeUpdateDetailsArgs{
+		AppID: testExeID, Website: "https://example.com", AccessibilityTested: &yes, PenAndInk: &yes,
+		PrivacyPolicyRequired: &no, FutureMarkets: &no, RequiredHardware: []string{"Touch"},
+	}).ConfirmToken)
+	f.wantCalls("PATCH /metadata")
+}
+
 func TestExeDetailsAreRestored(t *testing.T) {
 	f := newExeFake(t)
 	delete(f.draft.Properties, "supportContactInfo")

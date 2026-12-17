@@ -363,17 +363,20 @@ func (w *exeWrite) run(ctx context.Context) (exeStatus, []string, error) {
 			previous[path] = orEmpty(w.before.content[path], value)
 		}
 		// A nested object is sent whole, so all of it is part of the step.
-		is := func(want map[string]any) func(context.Context, *exeDraft) bool {
-			return func(_ context.Context, now *exeDraft) bool {
-				current := map[string]any{}
-				for path := range changes {
-					current[path] = now.content[path]
-				}
-				return samePart(now.patch(current), want)
+		part := func(draft *exeDraft) map[string]any {
+			current := map[string]any{}
+			for path := range changes {
+				current[path] = draft.content[path]
 			}
+			return draft.patch(current)
 		}
 		body, undo := w.before.patch(changes), w.before.patch(previous)
-		err = w.step(ctx, exeStep{part: "properties", before: is(undo), after: is(body), do: w.patch(body), undo: w.patch(undo)})
+		err = w.step(ctx, exeStep{
+			part:   "properties",
+			before: func(_ context.Context, now *exeDraft) bool { return samePart(part(now), part(w.before)) },
+			after:  func(_ context.Context, now *exeDraft) bool { return samePart(part(now), body) },
+			do:     w.patch(body), undo: w.patch(undo),
+		})
 		if err != nil {
 			return status, nil, fmt.Errorf("save the properties: %w", err)
 		}
