@@ -209,6 +209,10 @@ developer account id (`--developer-id`, `PLAY_DEVELOPER_ID`, or
 | `rollout microsoft exe images delete` | `microsoft_delete_exe_images` |
 | `rollout microsoft exe details` | `microsoft_exe_details` |
 | `rollout microsoft exe details set` | `microsoft_update_exe_details` |
+| `rollout microsoft exe packages` | `microsoft_exe_packages` |
+| `rollout microsoft exe packages add` | `microsoft_add_exe_package` |
+| `rollout microsoft exe packages set` | `microsoft_update_exe_package` |
+| `rollout microsoft exe packages delete` | `microsoft_delete_exe_package` |
 | `rollout microsoft exe submission status` | `microsoft_exe_submission_status` |
 | `rollout microsoft exe submission submit` | `microsoft_submit_exe` |
 

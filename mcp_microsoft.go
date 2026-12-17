@@ -119,6 +119,18 @@ func registerMicrosoftTools(ctx context.Context, reg *toolRegistrar) error {
 	addTool(reg, client, "update_exe_details",
 		"Change the category, contacts, privacy policy, declarations, hardware, discoverability or markets in the draft of an MSI or EXE app. Pricing and packages are never touched. Returns a preview and a confirm token; confirming saves the draft and does not submit it.",
 		runExeUpdateDetails)
+	addTool(reg, client, "exe_packages",
+		"List the installers in the draft of an MSI or EXE app: address, type, architecture, languages and silent install parameters.",
+		runExePackages)
+	addTool(reg, client, "add_exe_package",
+		"Add an installer that the publisher hosts to the draft of an MSI or EXE app, for example for another architecture. Returns a preview and a confirm token; confirming saves the draft and does not submit it.",
+		runExeAddPackage)
+	addTool(reg, client, "update_exe_package",
+		"Change one installer in the draft of an MSI or EXE app, usually to the address of a new version. Fields left out keep their value. Returns a preview and a confirm token; confirming saves the draft and does not submit it.",
+		runExeUpdatePackage)
+	addTool(reg, client, "delete_exe_package",
+		"Remove one installer from the draft of an MSI or EXE app. Returns a preview and a confirm token, and takes two confirmations; confirming saves the draft and does not submit it.",
+		runExeDeletePackage)
 	addTool(reg, client, "submit_exe",
 		"Send the whole draft of an MSI or EXE app to certification, including changes made in Partner Center. Returns a preview of the draft and a confirm token, and takes two confirmations.",
 		runExeSubmit)

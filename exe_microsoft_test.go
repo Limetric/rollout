@@ -89,6 +89,8 @@ type exeFake struct {
 	busy, left int
 	slots      map[string]exeFakeAsset
 	created    int
+	// installers holds what each address outside Partner Center leads to.
+	installers map[string][]byte
 }
 
 func newExeFake(t *testing.T) *exeFake {
@@ -164,7 +166,7 @@ func (f *exeFake) serve(w http.ResponseWriter, r *http.Request) {
 			refuseExe(w, "the draft is still being processed")
 			return
 		}
-		if !strings.HasSuffix(call, "/create") {
+		if !strings.HasSuffix(call, "/create") && (!strings.Contains(call, " /packages") || call == "POST /packages/commit") {
 			f.left = f.busy
 		}
 	}
@@ -204,6 +206,28 @@ func (f *exeFake) serve(w http.ResponseWriter, r *http.Request) {
 		f.ok(w, map[string]any{"availability": f.draft.Availability})
 	case call == "GET /packages":
 		f.ok(w, map[string]any{"packages": f.draft.Packages})
+	case call == "PUT /packages":
+		f.draft.Packages = nil
+		for _, item := range jsonList(body["packages"]) {
+			f.created++
+			pkg := maps.Clone(jsonObject(item))
+			if pkg["packageId"] != nil {
+				f.t.Errorf("a package was sent with its ID: %v", pkg)
+			}
+			pkg["packageId"] = fmt.Sprintf("new%d", f.created)
+			f.draft.Packages = append(f.draft.Packages, pkg)
+		}
+		f.ok(w, map[string]any{"ongoingSubmissionId": ""})
+	case r.Method == http.MethodPatch && strings.HasPrefix(path, "/packages/"):
+		i := slices.IndexFunc(f.draft.Packages, func(p map[string]any) bool { return "/packages/"+jsonText(p["packageId"]) == path })
+		if i < 0 {
+			writeJSON(w, http.StatusNotFound, `{"isSuccess":false,"errors":[{"code":"notfound","message":"no such package"}]}`)
+			return
+		}
+		maps.Copy(f.draft.Packages[i], body)
+		f.ok(w, map[string]any{"ongoingSubmissionId": ""})
+	case call == "POST /packages/commit":
+		f.ok(w, map[string]any{"pollingUrl": "/status"})
 	case call == "GET /listings/assets":
 		list := []any{}
 		for _, locale := range slices.Sorted(maps.Keys(f.draft.Assets)) {
@@ -323,6 +347,10 @@ func (f *exeFake) serveBlob(w http.ResponseWriter, r *http.Request) {
 	defer f.mu.Unlock()
 	if r.Header.Get("Authorization") != "" || r.Header.Get("X-Seller-Account-Id") != "" {
 		f.t.Error("the storage service was sent Partner Center credentials")
+	}
+	if strings.HasSuffix(r.URL.Host, "contoso.com") {
+		f.serveInstaller(w, r)
+		return
 	}
 	id := strings.TrimPrefix(r.URL.Path, "/")
 	call := "BLOB " + r.Method + " " + r.URL.Host + "/" + id
@@ -1851,7 +1879,7 @@ func TestExeWriteFromTheCLI(t *testing.T) {
 		t.Errorf("details set = %v\n%s", err, out)
 	}
 	for command, want := range map[string]string{
-		"listing": "First release", "images": "StoreLogo9x16", "details": "DeveloperTools", "submission status": "draft",
+		"listing": "First release", "images": "StoreLogo9x16", "details": "DeveloperTools", "packages": "X64", "submission status": "draft",
 	} {
 		out, err = run(append(strings.Fields(command), "--app", testExeID, "--format", "table")...)
 		if err != nil || !strings.Contains(out, want) {
