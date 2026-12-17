@@ -78,6 +78,8 @@ type submissionFake struct {
 	blocks   map[string][]byte
 	archive  map[string][]byte
 	advanced bool
+	// identity is the app's package identity name, when a test needs one.
+	identity string
 }
 
 func newSubmissionFake(t *testing.T) *submissionFake {
@@ -152,6 +154,9 @@ func (f *submissionFake) serve(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case call == "GET ":
 		app := map[string]any{"id": testAppID, "primaryName": "Contoso", "hasAdvancedListingPermission": f.advanced}
+		if f.identity != "" {
+			app["packageIdentityName"], app["packageFamilyName"] = f.identity, f.identity+"_8wekyb3d8bbwe"
+		}
 		if f.published != nil {
 			app["lastPublishedApplicationSubmission"] = map[string]any{"id": f.published.text("id")}
 		}
@@ -163,6 +168,8 @@ func (f *submissionFake) serve(w http.ResponseWriter, r *http.Request) {
 		f.respond(w, f.published)
 	case call == "GET /submissions/100/status":
 		f.respond(w, map[string]any{"status": "Published"})
+	case strings.HasPrefix(path, "/submissions/100/"):
+		f.serveRollout(w, call, r.URL.Query().Get("percentage"))
 	case call == "POST /submissions":
 		if f.draft != nil {
 			writeJSON(w, http.StatusConflict, `{"code":"InvalidState","message":"a submission is in progress"}`)
@@ -193,6 +200,13 @@ func (f *submissionFake) serve(w http.ResponseWriter, r *http.Request) {
 				f.t.Errorf("the update sends %s, which is not part of the request", key)
 			}
 			next[key] = f.draft[key]
+		}
+		// Partner Center adds details of its own to a package that is yet to
+		// arrive.
+		for _, item := range jsonList(next[microsoftPackagesKey]) {
+			if pkg := jsonObject(item); pkg["fileStatus"] == "PendingUpload" {
+				pkg["id"], pkg["architecture"], pkg["languages"] = "new", "Neutral", []any{"en-us"}
+			}
 		}
 		f.draft = next
 		f.respond(w, f.draft)

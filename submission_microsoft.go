@@ -170,6 +170,9 @@ func (s microsoftSubmission) canonical() map[string]any {
 	out := map[string]any{}
 	for _, key := range microsoftSettableKeys {
 		value := s[key]
+		if key == microsoftPackagesKey {
+			value = canonicalPackages(jsonList(value))
+		}
 		if key == "targetPublishDate" {
 			value = nil
 			// The date is a placeholder in every other mode.
@@ -282,6 +285,14 @@ func jsonDigest(canonical map[string]any) (string, error) {
 // something different, such as listings.en-us.baseListing.description.
 func submissionDifferences(a, b microsoftSubmission) []string {
 	return jsonDifferences(a.canonical(), b.canonical())
+}
+
+// contentDifferences is submissionDifferences without the rollout settings,
+// which belong to one submission rather than to the app's content.
+func contentDifferences(a, b microsoftSubmission) []string {
+	return slices.DeleteFunc(submissionDifferences(a, b), func(path string) bool {
+		return path == microsoftRolloutPath || strings.HasPrefix(path, microsoftRolloutPath+".")
+	})
 }
 
 // jsonDifferences names the paths at which two canonical documents differ.
@@ -481,11 +492,24 @@ func (c *MicrosoftClient) writableBase(ctx context.Context, appID string) (*micr
 	if price := jsonText(jsonObject(sub["pricing"])["priceId"]); price == "" || price == "Base" {
 		return nil, errors.New("the app's price was set with Partner Center's current pricing, which the API can neither read nor keep — any update through it would be refused or change the price, so make this change in Partner Center")
 	}
-	rollout := jsonObject(jsonObject(sub["packageDeliveryOptions"])["packageRollout"])
-	if rollout["packageRolloutStatus"] == "PackageRolloutInProgress" {
-		return nil, errors.New("a gradual package rollout is in progress — finalize or halt it in Partner Center before updating the app")
+	switch stage := sub.rollout().stage(); stage {
+	case "none", "finalized", "halted":
+	case "in_progress":
+		return nil, fmt.Errorf("a gradual package rollout is in progress, and the app takes no update until it is over — `rollout microsoft rollout finalize --app %s` gives the new packages to everybody, and `rollout microsoft rollout halt --app %s` stops handing them out", appID, appID)
+	default:
+		return nil, fmt.Errorf("the published submission has a gradual package rollout in the state %q, which an update would cut short — look at it in Partner Center first", sub.rollout().Status)
 	}
 	return &microsoftBase{app: app, sub: sub}, nil
+}
+
+// accepts refuses edits that would do more than they say. A submission created
+// after a halted rollout starts with the packages that were halted, so one that
+// does not deal with the packages would hand them out again.
+func (b *microsoftBase) accepts(edits microsoftEdits) error {
+	if edits.Packages == nil && b.sub.rollout().stage() == "halted" {
+		return errors.New("the last package rollout was halted, and the published submission still holds its packages — any update would give them to every customer; first replace them with `rollout microsoft packages upload`, or remove them with `rollout microsoft packages delete`")
+	}
+	return nil
 }
 
 // --- effects ---

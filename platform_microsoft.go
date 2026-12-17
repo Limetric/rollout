@@ -28,6 +28,8 @@ var microsoftPlatform = registerPlatform(&Platform{
 		microsoftImagesCmd,
 		microsoftTrailersCmd,
 		microsoftDetailsCmd,
+		microsoftPackagesCmd,
+		microsoftRolloutCmd,
 		microsoftSubmissionCmd,
 		microsoftExeCmd,
 	},

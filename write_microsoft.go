@@ -21,14 +21,31 @@ const dispatchMicrosoftSubmission = "submission"
 // microsoftPayload is the staged intent: the edits, and the published state the
 // preview described. It holds no draft, because none exists yet.
 type microsoftPayload struct {
-	// TenantID and ClientID bind the write to the account it was previewed on.
-	TenantID string `json:"tenant_id"`
-	ClientID string `json:"client_id"`
-	AppID    string `json:"app_id"`
+	microsoftAccount
+	AppID string `json:"app_id"`
 	// BaseID and BaseDigest identify the published submission and its content.
 	BaseID     string         `json:"base_submission_id"`
 	BaseDigest string         `json:"base_digest"`
 	Edits      microsoftEdits `json:"edits"`
+}
+
+// microsoftAccount binds a staged write to the sign-in it was previewed with.
+type microsoftAccount struct {
+	TenantID string `json:"tenant_id"`
+	ClientID string `json:"client_id"`
+}
+
+func (c *MicrosoftClient) account() microsoftAccount {
+	return microsoftAccount{TenantID: c.cfg.TenantID, ClientID: c.cfg.ClientID}
+}
+
+const microsoftStale = " — nothing was changed; run the command again for a fresh preview"
+
+func (c *MicrosoftClient) checkAccount(staged microsoftAccount) error {
+	if !strings.EqualFold(staged.TenantID, c.cfg.TenantID) || !strings.EqualFold(staged.ClientID, c.cfg.ClientID) {
+		return errors.New("this was previewed with a different Partner Center sign-in" + microsoftStale)
+	}
+	return nil
 }
 
 // packagedTarget is the published version of a packaged app, as something to
@@ -54,6 +71,9 @@ func (c *MicrosoftClient) packagedTarget(ctx context.Context, tool, appID string
 
 // previewMicrosoftWrite stages edits, or reports that there is nothing to do.
 func (c *MicrosoftClient) previewMicrosoftWrite(tool, appID, heading string, base *microsoftBase, edits microsoftEdits, warnings []string, scopedDelete bool) (WriteResult, error) {
+	if err := base.accepts(edits); err != nil {
+		return WriteResult{}, toolError(tool, err)
+	}
 	after, err := base.sub.clone()
 	if err != nil {
 		return WriteResult{}, err
@@ -61,7 +81,7 @@ func (c *MicrosoftClient) previewMicrosoftWrite(tool, appID, heading string, bas
 	if err := edits.apply(after); err != nil {
 		return WriteResult{}, toolError(tool, err)
 	}
-	if len(submissionDifferences(base.sub, after)) == 0 {
+	if len(contentDifferences(base.sub, after)) == 0 {
 		return WriteResult{Detail: "the published version already matches — nothing to do"}, nil
 	}
 	digest, err := base.sub.digest()
@@ -69,7 +89,7 @@ func (c *MicrosoftClient) previewMicrosoftWrite(tool, appID, heading string, bas
 		return WriteResult{}, err
 	}
 	payload, err := json.Marshal(microsoftPayload{
-		TenantID: c.cfg.TenantID, ClientID: c.cfg.ClientID, AppID: appID,
+		microsoftAccount: c.account(), AppID: appID,
 		BaseID: base.app.LastPublished.id(), BaseDigest: digest, Edits: edits,
 	})
 	if err != nil {
@@ -92,8 +112,10 @@ func (c *MicrosoftClient) previewMicrosoftWrite(tool, appID, heading string, bas
 		ApplyNote:    "Confirming creates a new submission from the published one, makes these changes, and sends it to certification. Everything else stays as published.",
 		ScopedDelete: scopedDelete,
 		// Taking away a lot of media needs two confirmations whichever command
-		// does it: the Store may hold the only copy.
-		RequiresDouble: edits.dropsMedia(base.sub),
+		// does it: the Store may hold the only copy. So do packages that reach
+		// every customer at once, because nothing takes them back.
+		RequiresDouble:  edits.dropsMedia(base.sub) || edits.Packages.reachesEveryone() || edits.Packages.removes(base.sub) > 1 && !edits.Packages.hasNew(),
+		RolloutFraction: edits.Packages.fraction(),
 	})
 	if err != nil {
 		return WriteResult{}, err
@@ -108,6 +130,8 @@ func (c *MicrosoftClient) applyMutation(ctx context.Context, p *PendingMutation)
 	switch p.Dispatch {
 	case dispatchMicrosoftSubmission:
 		return applyStaged(ctx, p, c.applySubmission)
+	case dispatchMicrosoftRollout:
+		return applyStaged(ctx, p, c.applyRollout)
 	case dispatchExeDraft:
 		return applyStaged(ctx, p, c.applyExeDraft)
 	case dispatchExeSubmit:
@@ -126,9 +150,8 @@ func applyStaged[P any](ctx context.Context, p *PendingMutation, apply func(cont
 }
 
 func (c *MicrosoftClient) applySubmission(ctx context.Context, payload microsoftPayload) (*applyOutcome, error) {
-	const stale = " — nothing was changed; run the command again for a fresh preview"
-	if !strings.EqualFold(payload.TenantID, c.cfg.TenantID) || !strings.EqualFold(payload.ClientID, c.cfg.ClientID) {
-		return nil, errors.New("this was previewed with a different Partner Center sign-in" + stale)
+	if err := c.checkAccount(payload.microsoftAccount); err != nil {
+		return nil, err
 	}
 	base, err := c.writableBase(ctx, payload.AppID)
 	if err != nil {
@@ -139,7 +162,7 @@ func (c *MicrosoftClient) applySubmission(ctx context.Context, payload microsoft
 		return nil, err
 	}
 	if base.app.LastPublished.id() != payload.BaseID || digest != payload.BaseDigest {
-		return nil, errors.New("the published version changed since the preview" + stale)
+		return nil, errors.New("the published version changed since the preview" + microsoftStale)
 	}
 
 	// Files are packed first: a missing or changed one is the likeliest
@@ -205,7 +228,7 @@ func (c *MicrosoftClient) createSubmission(ctx context.Context, appID string) (m
 
 // prepareDraft takes a fresh clone to the point where it can be committed.
 func (c *MicrosoftClient) prepareDraft(ctx context.Context, payload microsoftPayload, base, draft microsoftSubmission, archive string) error {
-	if diff := submissionDifferences(base, draft); len(diff) > 0 {
+	if diff := contentDifferences(base, draft); len(diff) > 0 {
 		return fmt.Errorf("the new submission is not a copy of the published one; it differs in %s", listSome(diff))
 	}
 	if err := payload.Edits.apply(draft); err != nil {
