@@ -205,23 +205,40 @@ func TestMicrosoftFlightAudienceIsBound(t *testing.T) {
 	}
 }
 
-// TestMicrosoftFlightAudienceChangesDuringUpload drops a higher flight while the
-// packages travel, which moves its people to this one.
-func TestMicrosoftFlightAudienceChangesDuringUpload(t *testing.T) {
-	f := newFlightFake(t)
-	res := preview(f, runMicrosoftUploadPackages, MicrosoftUploadPackagesArgs{AppID: testAppID, FlightID: testFlightID, Files: []string{writePackage(t, "a.msix", msix(t, "2.0.0.0", "x64"))}})
-	f.intercept = func(_ http.ResponseWriter, _ *http.Request, call string) bool {
-		if strings.HasPrefix(call, "BLOB") {
-			f.otherFlights = nil
-		}
-		return false
-	}
-	_, err := f.confirm(res.ConfirmToken)
-	if err == nil || !strings.Contains(err.Error(), "groups or ranks of the app's flights changed") || !strings.Contains(err.Error(), "the draft was deleted") || f.draft != nil {
-		t.Errorf("error = %v, draft = %v", err, f.draft)
-	}
-	if slices.ContainsFunc(f.calls, func(call string) bool { return strings.HasSuffix(call, "/commit") }) {
-		t.Errorf("calls = %v", f.calls)
+// TestMicrosoftFlightAudienceChangesWhileApplying drops a higher flight, which
+// moves its people to this one, after the write has begun.
+func TestMicrosoftFlightAudienceChangesWhileApplying(t *testing.T) {
+	for name, tc := range map[string]struct {
+		during  string
+		commits int
+	}{
+		"while uploading":             {"BLOB blocklist", 0},
+		"before the commit is resent": {"POST /flights/" + testFlightID + "/submissions/200/commit", 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFlightFake(t)
+			res := preview(f, runMicrosoftUploadPackages, MicrosoftUploadPackagesArgs{AppID: testAppID, FlightID: testFlightID, Files: []string{writePackage(t, "a.msix", msix(t, "2.0.0.0", "x64"))}})
+			commits := 0
+			f.intercept = func(w http.ResponseWriter, _ *http.Request, call string) bool {
+				if call == tc.during {
+					f.otherFlights = nil
+				}
+				if !strings.HasSuffix(call, "/commit") {
+					return false
+				}
+				// The commit never arrives.
+				commits++
+				writeJSON(w, http.StatusGatewayTimeout, `{}`)
+				return true
+			}
+			_, err := f.confirm(res.ConfirmToken)
+			if err == nil || !strings.Contains(err.Error(), "groups or ranks of the app's flights changed") || !strings.Contains(err.Error(), "the draft was deleted") || f.draft != nil {
+				t.Errorf("error = %v, draft = %v", err, f.draft)
+			}
+			if commits != tc.commits {
+				t.Errorf("calls = %v", f.calls)
+			}
+		})
 	}
 }
 

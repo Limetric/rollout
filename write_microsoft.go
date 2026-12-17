@@ -200,15 +200,14 @@ func (c *MicrosoftClient) applySubmission(ctx context.Context, payload microsoft
 	if err := c.prepareDraft(ctx, payload, base.sub, draft, archive); err != nil {
 		return outcome, c.discardDraft(ctx, payload.microsoftScope, draftID, err)
 	}
-	// Uploading can take long enough for somebody to change the flights.
-	err = c.loadAudience(ctx, &base.microsoftProduct)
-	if err == nil {
-		err = base.checkAudience(payload.Flights)
-	}
-	if err != nil {
-		return outcome, c.discardDraft(ctx, payload.microsoftScope, draftID, err)
-	}
-	committed, err := c.commitSubmission(ctx, payload.microsoftScope, draftID)
+	// Uploading, and finding out about a lost answer, can take long enough for
+	// somebody to change the flights.
+	committed, err := c.commitSubmission(ctx, payload.microsoftScope, draftID, func() error {
+		if err := c.loadAudience(ctx, &base.microsoftProduct); err != nil {
+			return err
+		}
+		return base.checkAudience(payload.Flights)
+	})
 	switch {
 	case err != nil && committed:
 		return outcome, fmt.Errorf("%w — do not repeat the change until `rollout microsoft submission status %s` shows what became of submission %s", err, payload.flags(), draftID)
@@ -339,12 +338,16 @@ var (
 
 // commitSubmission commits a draft once. When the answer gets lost, the
 // submission's own status settles whether the commit happened, and only a draft
-// that is demonstrably still one is committed again.
+// that is demonstrably still one is committed again. check runs right before
+// each attempt, and an error from it stops the commit.
 //
 // committed is true when the commit happened or may have. Together with an
 // error it means the latter, and the draft has to be left alone.
-func (c *MicrosoftClient) commitSubmission(ctx context.Context, scope microsoftScope, submissionID string) (committed bool, err error) {
+func (c *MicrosoftClient) commitSubmission(ctx context.Context, scope microsoftScope, submissionID string, check func() error) (committed bool, err error) {
 	for attempt := 1; ; attempt++ {
+		if err := check(); err != nil {
+			return false, err
+		}
 		err = c.do(ctx, http.MethodPost, scope.submissionPath(submissionID)+"/commit", nil, nil, nil)
 		if err == nil {
 			return true, nil
