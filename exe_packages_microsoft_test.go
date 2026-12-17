@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
@@ -45,16 +46,21 @@ func testProgram() string {
 }
 
 // testDatabase is a container with the directory in its first sector and the
-// list of sectors in its second.
+// table of sectors in its second.
 func testDatabase() string {
 	b := make([]byte, 3*512)
 	copy(b, "\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1")
 	b[30] = 9
-	for at := 76; at < 512; at++ {
+	for at := 68; at < 512; at++ {
 		b[at] = 0xff
 	}
 	binary.LittleEndian.PutUint32(b[76:], 1)
-	copy(b[512+80:], msiClass)
+	for i, word := range msiClass {
+		binary.LittleEndian.PutUint32(b[512+80+4*i:], word)
+	}
+	for at := 1024 + 8; at < len(b); at++ {
+		b[at] = 0xff // only the first two sectors are in use
+	}
 	return string(b)
 }
 
@@ -611,6 +617,28 @@ func TestExePackageNewProblemInABrokenDraft(t *testing.T) {
 	}
 }
 
+// The ID of an added package is only known once it was saved.
+func TestExeAddPackageRejectedByItsNewID(t *testing.T) {
+	for id, rejected := range map[string]bool{"new3": true, "new1": false} {
+		t.Run(id, func(t *testing.T) {
+			f := newPackagesFake(t)
+			f.ready, f.problems = false, `[{"code":"packageuploaderror","message":"p1 cannot be downloaded"}]`
+			before := f.packageTexts()
+			res := previewExe(f, runExeAddPackage, addPackage)
+			f.intercept = func(_ http.ResponseWriter, _ *http.Request, call string) bool {
+				if call == "POST /packages/commit" {
+					f.problems = `[{"code":"packageuploaderror","message":"` + id + ` cannot be downloaded"}]`
+				}
+				return false
+			}
+			_, err := f.confirm(res.ConfirmToken)
+			if rejected != (err != nil && strings.Contains(err.Error(), "refused: new3 cannot")) || rejected != slices.Equal(before, f.packageTexts()) {
+				t.Errorf("error = %v, packages %v", err, f.packageTexts())
+			}
+		})
+	}
+}
+
 // Taking back an added or deleted package needs the whole list again.
 func TestExeAddPackageIsTakenBack(t *testing.T) {
 	f := newPackagesFake(t)
@@ -659,10 +687,27 @@ func TestExePackageTakesBackWhatItCannotSee(t *testing.T) {
 func TestExeInstallerFormats(t *testing.T) {
 	const pe, optional = 0x40, 0x40 + 24
 	padded := func(file []byte) []byte { return append(file, make([]byte, installerHeadBytes)...) }
+	// In the chained file the header names the list of tables, in sector 2, and
+	// that names the only table. chain is where the list continues.
+	chained := func(chain uint32, used int) []byte {
+		b := append(patched(msiBytes, 76, 0xff, 0xff, 0xff, 0xff), bytes.Repeat([]byte{0xff}, 512)...)
+		binary.LittleEndian.PutUint32(b[68:], 2)
+		binary.LittleEndian.PutUint32(b[1536:], 1)
+		binary.LittleEndian.PutUint32(b[1536+508:], chain)
+		binary.LittleEndian.PutUint32(b[1024+4*used:], 0xfffffffe)
+		return b
+	}
 	tests := map[string]struct {
 		file []byte
 		want string // empty means that the file is fine
 	}{
+		"chained tables":       {chained(0xfffffffe, 2), ""},
+		"chained and cut":      {chained(0xfffffffe, 3), "its end is missing"},
+		"chain in circles":     {chained(2, 2), "damaged"},
+		"chain out of reach":   {chained(9, 2), "its end is missing"},
+		"used sector missing":  {patched(msiBytes, 1024+8, 0xfe, 0xff, 0xff, 0xff), "its end is missing"},
+		"half a sector":        {[]byte(msiBytes + msiBytes[1024:1300])[:1024+300], "its end is missing"},
+		"no table":             {patched(msiBytes, 76, 0xff, 0xff, 0xff, 0xff), "damaged"},
 		"program":              {[]byte(exeBytes), ""},
 		"database":             {[]byte(msiBytes), ""},
 		"larger than its head": {padded([]byte(exeBytes)), ""},

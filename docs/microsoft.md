@@ -544,7 +544,8 @@ an installer that:
 `rollout` downloads a new installer for the preview, checks that it is a complete
 EXE or MSI file, and shows its size and SHA-256. It downloads it again when you confirm
 and stops if the file is different. It does not check the signature or the
-architecture. The part of an address after the `?` is sent but never shown.
+architecture. An MSI file is kept in the temporary directory while it
+is checked. The part of an address after the `?` is sent but never shown.
 
 Partner Center downloads the installer after you confirm. That can take longer
 than `rollout` waits, so look at `exe submission status` before you submit. If

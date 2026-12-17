@@ -12,9 +12,9 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"math"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -426,29 +426,28 @@ func (c *MicrosoftClient) fetchInstallerOnce(ctx context.Context, address string
 		return nil, resp.StatusCode, "", err
 	}
 	found.Type = format.kind
-	// Everything is hashed and nothing kept, but for the one entry of an MSI file
-	// that says what it is.
+	// Nothing is kept but the hash. An MSI file refers to any place of itself, so
+	// it is stored for as long as it takes to look at it.
 	sum := sha256.New()
-	stream := io.TeeReader(body, sum)
-	var entry bytes.Buffer
-	for _, part := range []struct {
-		to   io.Writer
-		size int64
-	}{{io.Discard, format.entryAt}, {&entry, format.entrySize}, {io.Discard, math.MaxInt64}} {
-		n, err := io.CopyN(part.to, stream, part.size)
-		found.Size += n
-		if errors.Is(err, io.EOF) {
-			break // the end of the file; a lost connection is another error
+	target := io.Writer(sum)
+	var stored *os.File
+	if format.kind == "msi" {
+		if stored, err = os.CreateTemp("", "rollout-*.msi"); err != nil {
+			return nil, http.StatusBadRequest, "", fmt.Errorf("store it for a look: %w", err)
 		}
-		if err != nil {
-			return nil, 0, "", fmt.Errorf("the download failed: %w", err)
-		}
+		defer func() { _ = errors.Join(stored.Close(), os.Remove(stored.Name())) }()
+		target = io.MultiWriter(sum, stored)
 	}
-	if found.Size < format.atLeast || int64(entry.Len()) < format.entrySize {
-		return nil, resp.StatusCode, "", errInstallerCut
+	if found.Size, err = io.Copy(target, body); err != nil {
+		return nil, 0, "", fmt.Errorf("the download failed: %w", err)
 	}
-	if format.kind == "msi" && !bytes.Equal(entry.Bytes()[80:96], msiClass) {
-		return nil, resp.StatusCode, "", errors.New("it is in the format of an MSI file but holds something else, such as an Office document or a patch")
+	if stored != nil {
+		err = checkDatabase(stored, found.Size)
+	} else if found.Size < format.atLeast {
+		err = errInstallerCut
+	}
+	if err != nil {
+		return nil, resp.StatusCode, "", err
 	}
 	found.SHA256 = hex.EncodeToString(sum.Sum(nil))
 	return found, resp.StatusCode, "", nil
@@ -461,17 +460,14 @@ var (
 	errInstallerCut     = errors.New("the file is incomplete: its end is missing")
 	errInstallerDamaged = errors.New("it starts like an EXE file but is not a Windows program")
 	// msiClass is how an MSI file identifies itself in its first directory entry.
-	msiClass = []byte{0x84, 0x10, 0x0c, 0, 0, 0, 0, 0, 0xc0, 0, 0, 0, 0, 0, 0, 0x46}
+	msiClass = []uint32{0x000c1084, 0, 0xc0, 0x46000000}
 )
 
 // installerFormat is what the start of a file says about the rest.
 type installerFormat struct {
 	kind string
-	// atLeast is the size that the file refers to itself.
+	// atLeast is the size that the headers of an EXE file tell.
 	atLeast int64
-	// entryAt and entrySize locate the first directory entry of an MSI file.
-	entryAt   int64
-	entrySize int64
 }
 
 func readInstallerHead(head []byte) (installerFormat, error) {
@@ -479,7 +475,7 @@ func readInstallerHead(head []byte) (installerFormat, error) {
 	case bytes.HasPrefix(head, []byte("MZ")):
 		return readProgramHead(head)
 	case bytes.HasPrefix(head, []byte{0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1}):
-		return readDatabaseHead(head)
+		return installerFormat{kind: "msi"}, nil
 	case bytes.HasPrefix(head, []byte("PK")):
 		return installerFormat{}, errors.New("it is a ZIP or MSIX file, and only EXE and MSI files can be used here")
 	}
@@ -537,27 +533,87 @@ func readProgramHead(head []byte) (installerFormat, error) {
 	return out, nil
 }
 
-// readDatabaseHead reads the header of a compound file, the container of MSI:
-// https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-cfb
-func readDatabaseHead(head []byte) (installerFormat, error) {
-	out := installerFormat{kind: "msi", entrySize: 128}
-	if len(head) < 512 {
-		return out, errInstallerCut
+// checkDatabase tells whether a compound file, the container of MSI, is complete
+// and holds an installer: https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-cfb
+func checkDatabase(file io.ReaderAt, size int64) error {
+	damaged := errors.New("it starts like an MSI file but is damaged")
+	read := func(at, length int64) ([]uint32, error) {
+		data := make([]byte, length)
+		if _, err := file.ReadAt(data, at); errors.Is(err, io.EOF) {
+			return nil, errInstallerCut
+		} else if err != nil {
+			return nil, fmt.Errorf("read it again: %w", err)
+		}
+		out := make([]uint32, length/4)
+		for i := range out {
+			out[i] = binary.LittleEndian.Uint32(data[4*i:])
+		}
+		return out, nil
 	}
-	shift := binary.LittleEndian.Uint16(head[30:])
+	header, err := read(0, 512)
+	if err != nil {
+		return err
+	}
+	shift := header[7] >> 16
 	if shift != 9 && shift != 12 {
-		return out, errors.New("it starts like an MSI file but is damaged")
+		return damaged
 	}
 	// Sectors are counted from after the header, which takes one itself.
-	offset := func(sector uint32) int64 { return (int64(sector) + 1) << shift }
-	out.entryAt = offset(binary.LittleEndian.Uint32(head[48:]))
-	for at := 76; at < 512; at += 4 {
-		const lastSector = 0xfffffffa // higher numbers mark a place as unused
-		if sector := binary.LittleEndian.Uint32(head[at:]); sector <= lastSector {
-			out.atLeast = max(out.atLeast, offset(sector+1))
-		}
+	sector := int64(1) << shift
+	offset := func(number uint32) int64 { return (int64(number) + 1) * sector }
+	entry, err := read(offset(header[12]), 128)
+	if err != nil {
+		return err
 	}
-	return out, nil
+	if !slices.Equal(entry[20:24], msiClass) {
+		return errors.New("it is in the format of an MSI file but holds something else, such as an Office document or a patch")
+	}
+
+	// The header lists the first sectors of the allocation table, and a chain of
+	// sectors the others. The table has one number for each sector of the file.
+	const lastSector, unused = 0xfffffffa, 0xffffffff
+	last, tables := int64(-1), int64(0)
+	scan := func(list []uint32) error {
+		for _, number := range list {
+			if number > lastSector {
+				continue
+			}
+			table, err := read(offset(number), sector)
+			if err != nil {
+				return err
+			}
+			for i, use := range table {
+				if use != unused {
+					last = tables*int64(len(table)) + int64(i)
+				}
+			}
+			tables++
+		}
+		return nil
+	}
+	if err := scan(header[19:]); err != nil {
+		return err
+	}
+	for next, seen := header[17], int64(0); next <= lastSector; seen++ {
+		if seen > size/sector {
+			return damaged // it goes in circles
+		}
+		list, err := read(offset(next), sector)
+		if err != nil {
+			return err
+		}
+		if err := scan(list[:len(list)-1]); err != nil {
+			return err
+		}
+		next = list[len(list)-1]
+	}
+	if last < 0 {
+		return damaged
+	}
+	if size < (last+2)*sector {
+		return errInstallerCut
+	}
+	return nil
 }
 
 func (i *exeInstaller) describe() []string {
@@ -711,7 +767,7 @@ func (w *exePackageWrite) patch(ctx context.Context, id string, values map[strin
 // rejected returns the problems that this change caused. Once the packages had
 // problems before, only one that names this package counts: fixing one of two
 // broken packages must not be undone because of the other.
-func (w *exePackageWrite) rejected(status exeStatus) string {
+func (w *exePackageWrite) rejected(status exeStatus, saved []exePackage) string {
 	if status.IsReady {
 		return ""
 	}
@@ -719,6 +775,13 @@ func (w *exePackageWrite) rejected(status exeStatus) string {
 		return exeProblems(status.notes)
 	}
 	names := []string{w.edit.ID}
+	if w.edit.Action == exePackageAdd {
+		// Its ID was given out just now.
+		added := w.after[len(w.after)-1:]
+		if i := slices.IndexFunc(saved, func(p exePackage) bool { return sameExePackages(added, []exePackage{p}) }); i >= 0 {
+			names = append(names, saved[i].ID)
+		}
+	}
 	if w.edit.Installer != nil {
 		names = append(names, withoutQuery(w.edit.Installer.URL))
 	}
@@ -761,12 +824,12 @@ func (w *exePackageWrite) commit(ctx context.Context) (exeStatus, error) {
 	if status.active {
 		return status, fmt.Errorf("submission %s was started in the meantime", status.SubmissionID)
 	}
-	if problems := w.rejected(status); problems != "" {
-		return status, fmt.Errorf("the change was refused: %s", withoutSignatures(problems))
-	}
 	saved, err := w.client.exePackages(ctx, w.appID)
 	if err != nil {
 		return status, err
+	}
+	if problems := w.rejected(status, saved); problems != "" {
+		return status, fmt.Errorf("the change was refused: %s", withoutSignatures(problems))
 	}
 	if !sameExePackages(w.after, saved) {
 		return status, errors.New("the packages were not saved as sent, or somebody else changed them in the meantime")
