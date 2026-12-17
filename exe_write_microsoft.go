@@ -270,7 +270,7 @@ func (w *exeWrite) run(ctx context.Context) (exeStatus, error) {
 		if err = w.saveListing(ctx, locale); err != nil {
 			return status, fmt.Errorf("%s: %w", locale, err)
 		}
-		if status, err = w.settle(ctx); err != nil {
+		if status, err = w.settle(ctx, false); err != nil {
 			return status, fmt.Errorf("%s: %w", locale, err)
 		}
 	}
@@ -283,7 +283,7 @@ func (w *exeWrite) run(ctx context.Context) (exeStatus, error) {
 		if err != nil {
 			return status, fmt.Errorf("save the properties: %w", err)
 		}
-		if status, err = w.settle(ctx); err != nil {
+		if status, err = w.settle(ctx, false); err != nil {
 			return status, err
 		}
 	}
@@ -323,8 +323,9 @@ func (w *exeWrite) patch(body map[string]any) func(context.Context) error {
 }
 
 // settle waits until Partner Center has processed a step, and fails when it
-// reports a problem. The draft had none before this write.
-func (w *exeWrite) settle(ctx context.Context) (exeStatus, error) {
+// reports a problem. The draft had none before this write, except that a
+// listing is incomplete between being added and getting its images.
+func (w *exeWrite) settle(ctx context.Context, incomplete bool) (exeStatus, error) {
 	status, err := w.client.awaitExeReady(ctx, w.appID)
 	if err != nil {
 		return status, err
@@ -332,7 +333,7 @@ func (w *exeWrite) settle(ctx context.Context) (exeStatus, error) {
 	if status.active {
 		return status, fmt.Errorf("submission %s was started in the meantime", status.SubmissionID)
 	}
-	if problems := exeProblems(status.notes); problems != "" && !status.IsReady {
+	if problems := exeProblems(status.notes); problems != "" && !status.IsReady && !incomplete {
 		return status, fmt.Errorf("the change was refused: %s", withoutSignatures(problems))
 	}
 	return status, nil
@@ -365,6 +366,12 @@ func (w *exeWrite) saveListing(ctx context.Context, locale string) error {
 	}
 	if len(edit.Images) == 0 {
 		return nil
+	}
+	if len(w.undo) > 0 {
+		// The API takes no change while it is still processing the last one.
+		if _, err := w.settle(ctx, edit.Add); err != nil {
+			return err
+		}
 	}
 	set, err := w.uploadNew(ctx, locale, edit)
 	if err != nil {

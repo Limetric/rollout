@@ -84,8 +84,11 @@ type exeFake struct {
 	// Microsoft does not say whether such an image can be put back.
 	removed map[string]exeFakeAsset
 	forgets bool
-	slots   map[string]exeFakeAsset
-	created int
+	// busy is how many status requests a write keeps the draft processing for,
+	// and left how many of those are still to come.
+	busy, left int
+	slots      map[string]exeFakeAsset
+	created    int
 }
 
 func newExeFake(t *testing.T) *exeFake {
@@ -152,17 +155,36 @@ func (f *exeFake) serve(w http.ResponseWriter, r *http.Request) {
 	if f.intercept != nil && f.intercept(w, r, call) {
 		return
 	}
-	if r.Method != http.MethodGet && f.active() {
-		refuseExe(w, "a submission is active")
-		return
+	if r.Method != http.MethodGet {
+		if f.active() {
+			refuseExe(w, "a submission is active")
+			return
+		}
+		if f.left > 0 {
+			refuseExe(w, "the draft is still being processed")
+			return
+		}
+		if !strings.HasSuffix(call, "/create") {
+			f.left = f.busy
+		}
 	}
 	switch {
 	case call == "GET /status":
-		problems := f.problems
+		if f.left > 0 {
+			f.left--
+			f.ok(w, map[string]any{"isReady": false})
+			return
+		}
+		problems, ready := f.problems, f.ready
 		if problems == "" {
 			problems = "[]"
 		}
-		writeJSON(w, http.StatusOK, fmt.Sprintf(`{"isSuccess":true,"errors":%s,"responseData":{"isReady":%t,"ongoingSubmissionId":%q}}`, problems, f.ready, f.ongoing))
+		for locale := range f.draft.Listings {
+			if len(f.draft.Assets[locale]["screenshots"]) == 0 {
+				problems, ready = `[{"code":"incomplete","message":"a screenshot is missing","target":"listings"}]`, false
+			}
+		}
+		writeJSON(w, http.StatusOK, fmt.Sprintf(`{"isSuccess":true,"errors":%s,"responseData":{"isReady":%t,"ongoingSubmissionId":%q}}`, problems, ready, f.ongoing))
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/submission/"):
 		status := f.submissions[strings.Split(path, "/")[2]]
 		if status == "" {
@@ -483,20 +505,36 @@ func TestExeRefusesADraftThatCannotChange(t *testing.T) {
 // Partner Center takes a moment to process a change, and refuses the next one
 // until it is done.
 func TestExeWaitsUntilTheDraftIsReady(t *testing.T) {
-	f := newExeFake(t)
-	res := previewExe(f, runExeUpdateListing, exeNotes)
-	waits := 3
-	f.intercept = func(w http.ResponseWriter, _ *http.Request, call string) bool {
-		if call == "GET /status" && waits > 0 {
-			waits--
-			f.ok(w, map[string]any{"isReady": false})
-			return true
-		}
-		return false
-	}
-	f.mustApply(res.ConfirmToken)
-	if waits != 0 {
-		t.Errorf("%d waits left", waits)
+	for name, breaks := range map[string]bool{"works": false, "taken back": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newExeFake(t)
+			before := f.snapshot()
+			dir := writeTree(t, map[string]string{
+				"en-us/release_notes.txt": "Faster", "fr-fr/description.txt": "Un outil", "fr-fr/license_terms.txt": "MIT",
+			})
+			for _, locale := range []string{"en-us", "fr-fr"} {
+				writePNG(t, filepath.Join(dir, locale, "images/Screenshot/01.png"), 1920, 1080, locale)
+				writePNG(t, filepath.Join(dir, locale, "images/StoreLogoSquare.png"), 1080, 1080, locale)
+			}
+			res := previewExe(f, runExeSyncListing, ExeSyncListingArgs{AppID: testExeID, Dir: dir, Images: true, AddLocales: true})
+			f.busy = 3
+			if breaks {
+				f.intercept = func(w http.ResponseWriter, _ *http.Request, call string) bool {
+					if strings.HasSuffix(call, "/commit") && f.draft.Listings["fr-fr"] != nil {
+						refuseExe(w, "blurry")
+						return true
+					}
+					return false
+				}
+			}
+			_, err := f.confirm(res.ConfirmToken)
+			if !breaks && err != nil || breaks && (err == nil || !strings.Contains(err.Error(), "put back as it was")) {
+				t.Errorf("error = %v after %v", err, f.calls)
+			}
+			if f.snapshot() == before != breaks {
+				t.Errorf("draft is %s", f.snapshot())
+			}
+		})
 	}
 }
 
