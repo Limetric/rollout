@@ -1110,6 +1110,47 @@ func TestExeEditDuringTheComparison(t *testing.T) {
 	}
 }
 
+// A download that fails for a moment is tried again, and one that keeps failing
+// is tried again when the write is taken back.
+func TestExeImageDownloadsAreRetried(t *testing.T) {
+	for name, failures := range map[string]int{"for a moment": 1, "for the whole comparison": retryMaxAttempts} {
+		t.Run(name, func(t *testing.T) {
+			f := newExeFake(t)
+			file := writePNG(t, filepath.Join(t.TempDir(), "1.png"), 1920, 1080, "one")
+			res := previewExe(f, runExeUploadImages, ExeUploadImagesArgs{AppID: testExeID, Locale: "en-us", Type: "Screenshot", Files: []string{file}})
+			commits, reads := 0, 0
+			f.intercept = func(w http.ResponseWriter, _ *http.Request, call string) bool {
+				switch call {
+				case "PUT /listings/assets/commit":
+					if commits++; commits > 1 {
+						return false
+					}
+					f.commitAssets(jsonObject(f.bodies[len(f.bodies)-1]["listingAssets"]))
+					f.draft.Assets["en-us"]["screenshots"][3].ID = "renamed"
+					f.blobs["renamed"] = f.blobs["new1"]
+					// Somebody's unrelated edit makes the comparison fail.
+					f.draft.Properties["category"] = "Games"
+					f.ok(w, nil)
+					return true
+				case "BLOB GET blobs.example/renamed":
+					if reads++; reads <= failures {
+						w.WriteHeader(http.StatusServiceUnavailable)
+						return true
+					}
+				}
+				return false
+			}
+			_, err := f.confirm(res.ConfirmToken)
+			if err == nil || !strings.Contains(err.Error(), "still differs in properties/category;") || strings.Contains(err.Error(), "left alone") {
+				t.Errorf("error = %v", err)
+			}
+			if got := f.ids("en-us", "screenshots"); got != "s1 s2 s3" || reads != failures+1 {
+				t.Errorf("screenshots = %s after %d reads", got, reads)
+			}
+		})
+	}
+}
+
 func TestExeImageRules(t *testing.T) {
 	f := newExeFake(t)
 	dir := t.TempDir()

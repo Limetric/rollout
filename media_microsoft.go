@@ -380,6 +380,12 @@ func parseSignedURL(signedURL string) (*url.URL, error) {
 	return target, nil
 }
 
+// retryableStorageStatus tells whether a storage request is worth repeating. The
+// status is 0 when no answer came.
+func retryableStorageStatus(status int) bool {
+	return status == 0 || status == http.StatusRequestTimeout || status == http.StatusTooManyRequests || status >= 500
+}
+
 // putBlob sends one storage request. Every kind can be repeated safely: a whole
 // file or a block is overwritten, and a block list names the same blocks every
 // time.
@@ -389,8 +395,7 @@ func (c *MicrosoftClient) putBlob(ctx context.Context, signedURL string, headers
 		if err == nil {
 			return nil
 		}
-		retryable := status == 0 || status == http.StatusRequestTimeout || status == http.StatusTooManyRequests || status >= 500
-		if !retryable || attempt >= retryMaxAttempts || ctx.Err() != nil {
+		if !retryableStorageStatus(status) || attempt >= retryMaxAttempts || ctx.Err() != nil {
 			return fmt.Errorf("upload the files to Partner Center's storage: %w", err)
 		}
 		select {

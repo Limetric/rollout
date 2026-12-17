@@ -103,7 +103,7 @@ func (c *MicrosoftClient) exeImageMatcher(ctx context.Context, draft *exeDraft) 
 }
 
 // hashAsset returns the hash of a stored image, or nothing when it cannot be
-// read. The request carries no Partner Center token.
+// read, also after trying again. The request carries no Partner Center token.
 func (c *MicrosoftClient) hashAsset(ctx context.Context, address string) string {
 	target, err := parseSignedURL(address)
 	if err != nil {
@@ -111,20 +111,37 @@ func (c *MicrosoftClient) hashAsset(ctx context.Context, address string) string 
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
+	for attempt := 1; ; attempt++ {
+		hash, status, retryAfter := c.hashAssetOnce(ctx, target.String())
+		if hash != "" || !retryableStorageStatus(status) || attempt >= retryMaxAttempts || !sleepFor(ctx, backoffDelay(attempt, retryAfter)) {
+			return hash
+		}
+	}
+}
+
+// hashAssetOnce makes one attempt. The status is 0 when no complete answer came.
+func (c *MicrosoftClient) hashAssetOnce(ctx context.Context, address string) (hash string, status int, retryAfter string) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
-		return ""
+		return "", http.StatusBadRequest, ""
 	}
 	resp, err := c.upload.Do(req)
 	if err != nil {
-		return ""
+		return "", 0, ""
 	}
 	defer resp.Body.Close()
-	hash := sha256.New()
-	if n, err := io.Copy(hash, io.LimitReader(resp.Body, maxMicrosoftImageBytes+1)); err != nil || n > maxMicrosoftImageBytes || resp.StatusCode != http.StatusOK {
-		return ""
+	if resp.StatusCode != http.StatusOK {
+		return "", resp.StatusCode, resp.Header.Get("Retry-After")
 	}
-	return hex.EncodeToString(hash.Sum(nil))
+	sum := sha256.New()
+	n, err := io.Copy(sum, io.LimitReader(resp.Body, maxMicrosoftImageBytes+1))
+	switch {
+	case err != nil:
+		return "", 0, ""
+	case n > maxMicrosoftImageBytes:
+		return "", resp.StatusCode, ""
+	}
+	return hex.EncodeToString(sum.Sum(nil)), resp.StatusCode, ""
 }
 
 // previewExeWrite stages edits to the draft, or reports that there is nothing
@@ -313,14 +330,17 @@ func (w *exeWrite) check(ctx context.Context, test func(context.Context, *exeDra
 	return nil, false, errors.New("the images in the draft keep changing")
 }
 
-// hash returns the content hash of an image, downloading it at most once.
+// hash returns the content hash of an image, or nothing when it cannot be read.
+// Only a hash is remembered: an image that could not be read now may be later.
 func (w *exeWrite) hash(ctx context.Context, asset exeAsset) string {
-	hash, known := w.hashes[asset.ID]
-	if !known {
+	if hash := w.hashes[asset.ID]; hash != "" {
+		return hash
+	}
+	hash := w.client.hashAsset(ctx, asset.URL)
+	if hash != "" {
 		if w.hashes == nil {
 			w.hashes = map[string]string{}
 		}
-		hash = w.client.hashAsset(ctx, asset.URL)
 		w.hashes[asset.ID] = hash
 	}
 	return hash
@@ -421,8 +441,14 @@ func (w *exeWrite) run(ctx context.Context) (exeStatus, []string, error) {
 	if err != nil {
 		return status, nil, fmt.Errorf("read the draft back: %w", err)
 	}
-	unverified := w.alignImages(ctx, w.after, saved, slices.Sorted(maps.Keys(w.edits.Listings))...)
-	if diff := saved.differences(w.after, w.before); len(diff) > 0 {
+	// Taking the write back has to check the images again, so the new IDs that
+	// are accepted here are not kept.
+	want, err := w.after.clone()
+	if err != nil {
+		return status, nil, err
+	}
+	unverified := w.alignImages(ctx, want, saved, slices.Sorted(maps.Keys(w.edits.Listings))...)
+	if diff := saved.differences(want, w.before); len(diff) > 0 {
 		return status, nil, fmt.Errorf("the draft was not saved as sent, or somebody else changed it in the meantime; it differs in %s", listSome(diff))
 	}
 	return status, unverified, nil
