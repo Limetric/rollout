@@ -5,7 +5,7 @@ an MCP tool. Same handler, same arguments, same result.
 
 | | CLI | MCP |
 | --- | --- | --- |
-| Namespace | `rollout play …` | `play_…` |
+| Namespace | `rollout play …`, `rollout microsoft …` | `play_…`, `microsoft_…` |
 | Grouping | by noun (`rollout play release halt`) | by verb (`play_halt_release`) |
 
 The two front-ends order words differently on purpose. On the CLI,
@@ -20,10 +20,11 @@ it shares a handler with (`Annotations: mcpTool("halt_release")`), and
 ## Rules
 
 - **Tool names are written unprefixed at the registration site.** The registrar
-  (`toolRegistrar` in `mcp.go`) applies `play_`. Never hand-write the prefix —
+  (`toolRegistrar` in `mcp.go`) applies the platform's. Never hand-write the prefix —
   it would double up.
 - **Every tool is registered in two places**: the platform's `Commands` in
-  `platform_play.go` (CLI) and `registerPlayTools` in `mcp_play.go` (MCP).
+  `platform_play.go` (CLI) and `registerPlayTools` in `mcp_play.go` (MCP), or
+  their `_microsoft.go` counterparts.
 - **Shared commands are not namespaced** and are CLI-only: `login`, `doctor`,
   `config`, `confirm`, `audit`, `mcp`, `version`. An MCP host has its own
   configuration and its own confirmation UI; exposing `rollout login` as a tool
@@ -169,6 +170,12 @@ developer account id (`--developer-id`, `PLAY_DEVELOPER_ID`, or
 | `rollout play reports get` | `play_report` |
 | `rollout play reports installs` | `play_installs` |
 | `rollout play reports ratings` | `play_ratings` |
+
+## Microsoft Store
+
+| CLI | MCP |
+| --- | --- |
+| `rollout microsoft apps` | `microsoft_apps` |
 
 ## Confirming a write from either front-end
 

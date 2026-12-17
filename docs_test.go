@@ -10,38 +10,36 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// declaredTools collects every MCP tool the CLI declares. mcp_test.go proves
+// declaredTools collects every MCP tool one platform's CLI declares. mcp_test.go proves
 // this set equals what the MCP server registers, so documenting against it
 // documents the served surface.
-func declaredTools(t *testing.T) map[string]bool {
+func declaredTools(t *testing.T, p *Platform) map[string]bool {
 	t.Helper()
 	tools := map[string]bool{}
 	var walk func(*cobra.Command)
 	walk = func(cmd *cobra.Command) {
 		if name := cmd.Annotations[mcpAnnotation]; name != "" {
-			tools[playPlatformName+"_"+name] = true
+			tools[p.Name+"_"+name] = true
 		}
 		for _, sub := range cmd.Commands() {
 			walk(sub)
 		}
 	}
-	for _, cmd := range playPlatform.Commands {
+	for _, cmd := range p.Commands {
 		walk(cmd)
 	}
 	return tools
 }
 
-var toolMentionPattern = regexp.MustCompile(`play_[a-z_]+`)
-
-// mentionedTools finds every `play_*` name a document refers to.
-func mentionedTools(t *testing.T, path string) map[string]bool {
+// mentionedTools finds every `<platform>_*` name a document refers to.
+func mentionedTools(t *testing.T, p *Platform, path string) map[string]bool {
 	t.Helper()
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read %s: %v", path, err)
 	}
 	found := map[string]bool{}
-	for _, match := range toolMentionPattern.FindAllString(string(data), -1) {
+	for _, match := range regexp.MustCompile(`\b`+p.Name+`_[a-z_]+`).FindAllString(string(data), -1) {
 		found[match] = true
 	}
 	return found
@@ -53,37 +51,38 @@ func mentionedTools(t *testing.T, path string) map[string]bool {
 //
 // goads keeps these tables in sync by hand; a test is cheaper.
 func TestDocsCoverEveryTool(t *testing.T) {
-	declared := declaredTools(t)
-	if len(declared) == 0 {
-		t.Fatal("no tools declared — the walk is broken, not the docs")
-	}
+	for _, p := range platforms() {
+		declared := declaredTools(t, p)
+		if len(declared) == 0 {
+			t.Fatalf("no %s tools declared — the walk is broken, not the docs", p.Name)
+		}
+		for _, doc := range []string{"docs/" + p.Name + ".md", "docs/name-map.md"} {
+			t.Run(p.Name+"/"+doc, func(t *testing.T) {
+				mentioned := mentionedTools(t, p, doc)
 
-	for _, doc := range []string{"docs/play.md", "docs/name-map.md"} {
-		t.Run(doc, func(t *testing.T) {
-			mentioned := mentionedTools(t, doc)
-
-			var missing []string
-			for tool := range declared {
-				if !mentioned[tool] {
-					missing = append(missing, tool)
+				var missing []string
+				for tool := range declared {
+					if !mentioned[tool] {
+						missing = append(missing, tool)
+					}
 				}
-			}
-			sort.Strings(missing)
-			if len(missing) > 0 {
-				t.Errorf("%s does not mention: %s", doc, strings.Join(missing, ", "))
-			}
-
-			var unknown []string
-			for tool := range mentioned {
-				if !declared[tool] {
-					unknown = append(unknown, tool)
+				sort.Strings(missing)
+				if len(missing) > 0 {
+					t.Errorf("%s does not mention: %s", doc, strings.Join(missing, ", "))
 				}
-			}
-			sort.Strings(unknown)
-			if len(unknown) > 0 {
-				t.Errorf("%s documents tools that do not exist: %s", doc, strings.Join(unknown, ", "))
-			}
-		})
+
+				var unknown []string
+				for tool := range mentioned {
+					if !declared[tool] {
+						unknown = append(unknown, tool)
+					}
+				}
+				sort.Strings(unknown)
+				if len(unknown) > 0 {
+					t.Errorf("%s documents tools that do not exist: %s", doc, strings.Join(unknown, ", "))
+				}
+			})
+		}
 	}
 }
 
@@ -110,8 +109,10 @@ func TestNameMapDocumentsEveryCLIPath(t *testing.T) {
 			walk(sub, path+" "+sub.Name())
 		}
 	}
-	for _, cmd := range playPlatform.Commands {
-		walk(cmd, "rollout play "+cmd.Name())
+	for _, p := range platforms() {
+		for _, cmd := range p.Commands {
+			walk(cmd, "rollout "+p.Name+" "+cmd.Name())
+		}
 	}
 }
 
@@ -137,8 +138,16 @@ func TestSkillListsEveryCommand(t *testing.T) {
 			walk(sub, path+" "+sub.Name())
 		}
 	}
-	for _, cmd := range playPlatform.Commands {
-		walk(cmd, cmd.Name())
+	for _, p := range platforms() {
+		// The skill lists Play's commands bare, as its main subject; any other
+		// platform's carry their namespace.
+		prefix := p.Name + " "
+		if p == playPlatform {
+			prefix = ""
+		}
+		for _, cmd := range p.Commands {
+			walk(cmd, prefix+cmd.Name())
+		}
 	}
 }
 
@@ -146,7 +155,7 @@ func TestSkillListsEveryCommand(t *testing.T) {
 // never written.
 func TestDocsReferenceRealFiles(t *testing.T) {
 	linkPattern := regexp.MustCompile(`\]\((docs/[a-z-]+\.md|[a-z-]+\.md)[^)]*\)`)
-	for _, doc := range []string{"README.md", "docs/play.md", "docs/reporting.md", "docs/name-map.md"} {
+	for _, doc := range []string{"README.md", "docs/play.md", "docs/microsoft.md", "docs/reporting.md", "docs/name-map.md"} {
 		data, err := os.ReadFile(doc)
 		if err != nil {
 			t.Fatalf("read %s: %v", doc, err)
