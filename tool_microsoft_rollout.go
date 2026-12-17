@@ -40,8 +40,8 @@ func (r microsoftRollout) describe() MicrosoftRolloutState {
 
 // MicrosoftRolloutArgs reads the rollout of an app.
 type MicrosoftRolloutArgs struct {
-	AppID    string `json:"app_id" jsonschema:"the Store ID of the app, such as 9NBLGGH4R315"`
-	FlightID string `json:"flight_id,omitempty" jsonschema:"the ID of a package flight, to act on its packages instead of the app's own"`
+	AppID    string  `json:"app_id" jsonschema:"the Store ID of the app, such as 9NBLGGH4R315"`
+	FlightID *string `json:"flight_id,omitempty" jsonschema:"the ID of a package flight, to act on its packages instead of the app's own"`
 }
 
 // MicrosoftRolloutResult is the rollout of the published submission.
@@ -104,6 +104,8 @@ type microsoftRolloutPayload struct {
 	microsoftAccount
 	microsoftScope
 	SubmissionID string `json:"submission_id"`
+	// Flights are all of the app's, for the rollout of one of them.
+	Flights []microsoftFlight `json:"flights,omitempty"`
 	// Action is set, halt or finalize.
 	Action     string           `json:"action"`
 	Percentage float64          `json:"percentage,omitempty"`
@@ -123,7 +125,7 @@ func (p microsoftRolloutPayload) done(now microsoftRollout) bool {
 }
 
 // changeRollout previews one change to the running rollout.
-func (c *MicrosoftClient) changeRollout(ctx context.Context, tool, appID, flightID, action string, percentage float64) (WriteResult, error) {
+func (c *MicrosoftClient) changeRollout(ctx context.Context, tool, appID string, flightID *string, action string, percentage float64) (WriteResult, error) {
 	scope, err := resolveMicrosoftScope(appID, flightID)
 	if err != nil {
 		return WriteResult{}, err
@@ -135,9 +137,12 @@ func (c *MicrosoftClient) changeRollout(ctx context.Context, tool, appID, flight
 	if err := rollout.requireRunning(); err != nil {
 		return WriteResult{}, toolError(tool, err)
 	}
+	if err := c.loadAudience(ctx, &product); err != nil {
+		return WriteResult{}, toolError(tool, err)
+	}
 	payload := microsoftRolloutPayload{
 		microsoftAccount: c.account(), microsoftScope: scope, SubmissionID: product.publishedID(),
-		Action: action, Percentage: percentage, Before: rollout,
+		Flights: product.flights, Action: action, Percentage: percentage, Before: rollout,
 	}
 	if payload.done(rollout) {
 		return WriteResult{Detail: fmt.Sprintf("the rollout is already at %s — nothing to do", formatPercentage(percentage))}, nil
@@ -168,6 +173,9 @@ func (c *MicrosoftClient) changeRollout(ctx context.Context, tool, appID, flight
 		}
 		fraction := percentage / 100
 		staged.RolloutFraction = &fraction
+	}
+	if scope.FlightID != "" {
+		effect += "\n  Audience: " + product.audience()
 	}
 	staged.Summary = effect + "\n  Submission: " + payload.SubmissionID
 	if staged.Payload, err = json.Marshal(payload); err != nil {
@@ -206,6 +214,12 @@ func (c *MicrosoftClient) applyRollout(ctx context.Context, payload microsoftRol
 	}
 	if product.publishedID() != payload.SubmissionID || now != payload.Before {
 		return nil, errors.New("the rollout changed since the preview" + microsoftStale)
+	}
+	if err := c.loadAudience(ctx, &product); err != nil {
+		return nil, err
+	}
+	if err := product.checkAudience(payload.Flights); err != nil {
+		return nil, err
 	}
 	path := payload.submissionPath(payload.SubmissionID)
 	var query url.Values
@@ -264,7 +278,7 @@ func (c *MicrosoftClient) awaitRollout(ctx context.Context, payload microsoftRol
 // MicrosoftUpdateRolloutArgs changes how many customers get the new packages.
 type MicrosoftUpdateRolloutArgs struct {
 	AppID      string  `json:"app_id" jsonschema:"the Store ID of the app, such as 9NBLGGH4R315"`
-	FlightID   string  `json:"flight_id,omitempty" jsonschema:"the ID of a package flight, to act on its packages instead of the app's own"`
+	FlightID   *string `json:"flight_id,omitempty" jsonschema:"the ID of a package flight, to act on its packages instead of the app's own"`
 	Percentage float64 `json:"percentage" jsonschema:"the percentage of people with the app who get the new packages, from 1 to 100"`
 	Confirm    string  `json:"confirm,omitempty" jsonschema:"a confirm token returned by a previous preview call; omit to preview"`
 }
@@ -282,9 +296,9 @@ func runMicrosoftUpdateRollout(ctx context.Context, c *MicrosoftClient, args Mic
 
 // MicrosoftEndRolloutArgs halts or finalizes a rollout.
 type MicrosoftEndRolloutArgs struct {
-	AppID    string `json:"app_id" jsonschema:"the Store ID of the app, such as 9NBLGGH4R315"`
-	FlightID string `json:"flight_id,omitempty" jsonschema:"the ID of a package flight, to act on its packages instead of the app's own"`
-	Confirm  string `json:"confirm,omitempty" jsonschema:"a confirm token returned by a previous preview call; omit to preview"`
+	AppID    string  `json:"app_id" jsonschema:"the Store ID of the app, such as 9NBLGGH4R315"`
+	FlightID *string `json:"flight_id,omitempty" jsonschema:"the ID of a package flight, to act on its packages instead of the app's own"`
+	Confirm  string  `json:"confirm,omitempty" jsonschema:"a confirm token returned by a previous preview call; omit to preview"`
 }
 
 func runMicrosoftHaltRollout(ctx context.Context, c *MicrosoftClient, args MicrosoftEndRolloutArgs) (WriteResult, error) {

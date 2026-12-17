@@ -390,9 +390,9 @@ rollout microsoft submission status --app 9NBLGGH4R315 --flight $flight
 ```
 
 `packages`, `rollout` and `submission status` act on a flight when they get
-`--flight`, and on the app itself when they do not. An empty `--flight ""` is
-refused, so that an unset variable in a script cannot publish a beta to every
-customer.
+`--flight`, and on the app itself when they do not. An empty flight ID is
+refused, on the command line and over MCP, so that an unset variable or a failed
+lookup cannot publish a beta to every customer.
 
 - **Groups come from Partner Center**, where they are called known user groups.
   The API neither lists them nor changes who is in them, so copy the ID from
@@ -402,6 +402,8 @@ customer.
 - **The highest flight wins.** People in several flights get the packages of the
   highest-ranked one, even when a lower one has a higher version. A new flight
   ranks highest unless you pass `--rank-above <flight>`.
+- **A preview holds only for the audience it shows.** When the groups or ranks of
+  the app's flights change before you confirm, preview again.
 - **A flight replaces the app's own packages** for the people in it. Include a
   package for every device the app supports.
 - **A flight goes through certification too**, and has one submission at a time,

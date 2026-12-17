@@ -62,7 +62,7 @@ func (r MicrosoftDetailsResult) tableRows() ([]json.RawMessage, []string) {
 }
 
 func runMicrosoftDetails(ctx context.Context, c *MicrosoftClient, args MicrosoftDetailsArgs) (MicrosoftDetailsResult, error) {
-	state, sub, err := c.readPublished(ctx, args.AppID, "")
+	state, sub, err := c.readPublished(ctx, args.AppID, nil)
 	if err != nil {
 		return MicrosoftDetailsResult{}, toolError("details", err)
 	}

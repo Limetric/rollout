@@ -10,9 +10,9 @@ import (
 
 // MicrosoftSubmissionStatusArgs asks how a submission is doing.
 type MicrosoftSubmissionStatusArgs struct {
-	AppID        string `json:"app_id" jsonschema:"the Store ID of the app, such as 9NBLGGH4R315"`
-	FlightID     string `json:"flight_id,omitempty" jsonschema:"the ID of a package flight, for its submissions instead of the app's own"`
-	SubmissionID string `json:"submission_id,omitempty" jsonschema:"a particular submission; omit for the one in progress, or the published one when there is none"`
+	AppID        string  `json:"app_id" jsonschema:"the Store ID of the app, such as 9NBLGGH4R315"`
+	FlightID     *string `json:"flight_id,omitempty" jsonschema:"the ID of a package flight, for its submissions instead of the app's own"`
+	SubmissionID string  `json:"submission_id,omitempty" jsonschema:"a particular submission; omit for the one in progress, or the published one when there is none"`
 }
 
 // MicrosoftSubmissionStatusResult says where a submission stands.

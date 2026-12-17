@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -21,17 +22,26 @@ type microsoftScope struct {
 	FlightID string `json:"flight_id,omitempty"`
 }
 
-// resolveMicrosoftScope validates the IDs, which become part of a URL path.
-func resolveMicrosoftScope(appID, flightID string) (microsoftScope, error) {
+// resolveMicrosoftScope validates the IDs, which become part of a URL path. Only
+// a flight ID that was never given means the app itself. An empty one comes from
+// a lookup that failed or a variable that is not set, and taking it for the app
+// would turn an update for a few testers into one for every customer.
+func resolveMicrosoftScope(appID string, flightID *string) (microsoftScope, error) {
 	appID, err := resolveMicrosoftAppID(appID)
 	if err != nil {
 		return microsoftScope{}, err
 	}
-	flightID = strings.TrimSpace(flightID)
-	if flightID != "" && !guidPattern.MatchString(flightID) {
-		return microsoftScope{}, fmt.Errorf("%q is not a flight ID — `rollout microsoft flights --app %s` lists them", flightID, appID)
+	if flightID == nil {
+		return microsoftScope{AppID: appID}, nil
 	}
-	return microsoftScope{AppID: appID, FlightID: flightID}, nil
+	id := strings.TrimSpace(*flightID)
+	if id == "" {
+		return microsoftScope{}, errors.New("the flight ID is empty — pass the ID of a flight, or leave it out to act on the app itself")
+	}
+	if !guidPattern.MatchString(id) {
+		return microsoftScope{}, fmt.Errorf("%q is not a flight ID — `rollout microsoft flights --app %s` lists them", id, appID)
+	}
+	return microsoftScope{AppID: appID, FlightID: id}, nil
 }
 
 func (s microsoftScope) path() string {
@@ -143,6 +153,40 @@ type microsoftProduct struct {
 	microsoftScope
 	app    microsoftApplication
 	flight microsoftFlight
+	// flights are all flights of the app, when loadAudience was called.
+	flights []microsoftFlight
+}
+
+// loadAudience reads what decides who gets the packages of a flight: the groups
+// and ranks of all the app's flights, because the highest one wins. A preview
+// keeps them, and a confirmation compares them.
+func (c *MicrosoftClient) loadAudience(ctx context.Context, product *microsoftProduct) error {
+	if product.FlightID == "" {
+		return nil
+	}
+	flights, err := c.allFlights(ctx, product.AppID)
+	if err != nil {
+		return err
+	}
+	at := slices.IndexFunc(flights, func(f microsoftFlight) bool { return strings.EqualFold(f.ID, product.FlightID) })
+	if at < 0 {
+		return fmt.Errorf("flight %s is missing from the app's list of flights — try again in a few minutes", product.FlightID)
+	}
+	product.flights, product.flight.GroupIDs = flights, flights[at].GroupIDs
+	return nil
+}
+
+// checkAudience refuses a confirmation whose preview named another audience.
+func (p microsoftProduct) checkAudience(previewed []microsoftFlight) error {
+	if !sameFlights(p.flights, previewed) {
+		return errors.New("the groups or ranks of the app's flights changed since the preview, and with them who gets these packages" + microsoftStale)
+	}
+	return nil
+}
+
+// audience describes the people in a flight.
+func (p microsoftProduct) audience() string {
+	return fmt.Sprintf("the people in %s who are in no higher-ranked flight", p.flight.groups())
 }
 
 func (p microsoftProduct) publishedID() string {

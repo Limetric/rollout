@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"slices"
 	"strings"
 	"time"
 )
@@ -24,8 +23,8 @@ const dispatchMicrosoftSubmission = "submission"
 type microsoftPayload struct {
 	microsoftAccount
 	microsoftScope
-	// Groups are those of the flight, which the preview named as the audience.
-	Groups []string `json:"groups,omitempty"`
+	// Flights are all of the app's, for a write to one of them.
+	Flights []microsoftFlight `json:"flights,omitempty"`
 	// BaseID and BaseDigest identify the published submission and its content.
 	// BaseID is empty for the first submission of a flight.
 	BaseID     string         `json:"base_submission_id"`
@@ -93,7 +92,7 @@ func (c *MicrosoftClient) previewMicrosoftWrite(tool, heading string, base *micr
 		return WriteResult{}, err
 	}
 	payload, err := json.Marshal(microsoftPayload{
-		microsoftAccount: c.account(), microsoftScope: base.microsoftScope, Groups: base.flight.sortedGroups(),
+		microsoftAccount: c.account(), microsoftScope: base.microsoftScope, Flights: base.flights,
 		BaseID: base.publishedID(), BaseDigest: digest, Edits: edits,
 	})
 	if err != nil {
@@ -174,8 +173,8 @@ func (c *MicrosoftClient) applySubmission(ctx context.Context, payload microsoft
 	if base.publishedID() != payload.BaseID || digest != payload.BaseDigest {
 		return nil, errors.New("the published version changed since the preview" + microsoftStale)
 	}
-	if !slices.Equal(base.flight.sortedGroups(), payload.Groups) {
-		return nil, errors.New("the groups of the flight changed since the preview" + microsoftStale)
+	if err := base.checkAudience(payload.Flights); err != nil {
+		return nil, err
 	}
 	if err := base.accepts(payload.Edits); err != nil {
 		return nil, err

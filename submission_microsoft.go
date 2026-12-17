@@ -429,7 +429,7 @@ func (s MicrosoftAppState) completeness() string {
 // readPublished loads the published submission for a read. The submission is
 // nil, with a message in the state, for an app that was never published. Without
 // a flight ID it is the app's own submission.
-func (c *MicrosoftClient) readPublished(ctx context.Context, appID, flightID string) (MicrosoftAppState, microsoftSubmission, error) {
+func (c *MicrosoftClient) readPublished(ctx context.Context, appID string, flightID *string) (MicrosoftAppState, microsoftSubmission, error) {
 	scope, err := resolveMicrosoftScope(appID, flightID)
 	if err != nil {
 		return MicrosoftAppState{}, nil, err
@@ -484,6 +484,9 @@ func (c *MicrosoftClient) writableBase(ctx context.Context, scope microsoftScope
 		return nil, fmt.Errorf("submission %s is already %s, and the %s can have only one — wait for it to finish, or delete it in Partner Center", id, status, scope.noun())
 	}
 	published := product.publishedID()
+	if err := c.loadAudience(ctx, &product); err != nil {
+		return nil, err
+	}
 	if published == "" && scope.FlightID != "" {
 		// A new flight starts empty, and its first submission goes through the
 		// API like any other.
@@ -602,7 +605,7 @@ func (b *microsoftBase) describeEffects(after microsoftSubmission, now time.Time
 	if b.FlightID == "" {
 		return after.describeEffects(now)
 	}
-	return fmt.Sprintf("Audience: the people in %s who are in no higher-ranked flight. Everybody else keeps the app's own packages\nPublication: %s", b.flight.groups(), after.publication(now))
+	return fmt.Sprintf("Audience: %s\nPublication: %s", b.audience(), after.publication(now))
 }
 
 // describeEffects is for an app submission, which says where it is sold.

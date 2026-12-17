@@ -15,8 +15,8 @@ import (
 
 // MicrosoftPackagesArgs lists the published packages.
 type MicrosoftPackagesArgs struct {
-	AppID    string `json:"app_id" jsonschema:"the Store ID of the app, such as 9NBLGGH4R315"`
-	FlightID string `json:"flight_id,omitempty" jsonschema:"the ID of a package flight, to act on its packages instead of the app's own"`
+	AppID    string  `json:"app_id" jsonschema:"the Store ID of the app, such as 9NBLGGH4R315"`
+	FlightID *string `json:"flight_id,omitempty" jsonschema:"the ID of a package flight, to act on its packages instead of the app's own"`
 }
 
 // MicrosoftPackagesResult lists the published packages.
@@ -47,7 +47,7 @@ func runMicrosoftPackages(ctx context.Context, c *MicrosoftClient, args Microsof
 // MicrosoftUploadPackagesArgs adds packages to an app, or swaps some out.
 type MicrosoftUploadPackagesArgs struct {
 	AppID             string   `json:"app_id" jsonschema:"the Store ID of the app, such as 9NBLGGH4R315"`
-	FlightID          string   `json:"flight_id,omitempty" jsonschema:"the ID of a package flight, to act on its packages instead of the app's own"`
+	FlightID          *string  `json:"flight_id,omitempty" jsonschema:"the ID of a package flight, to act on its packages instead of the app's own"`
 	Files             []string `json:"files" jsonschema:"local .msix, .appx, .msixbundle, .appxbundle, .msixupload or .appxupload files"`
 	Replace           []int    `json:"replace,omitempty" jsonschema:"positions of published packages to remove, as the packages tool lists them; omit to keep them all"`
 	ReplaceAll        bool     `json:"replace_all,omitempty" jsonschema:"make the files the complete set, removing every published package"`
@@ -123,7 +123,7 @@ func checkPercentage(percentage float64) error {
 }
 
 // packageBase loads the app or flight for a change to its packages.
-func (c *MicrosoftClient) packageBase(ctx context.Context, tool, appID, flightID string) (*microsoftBase, error) {
+func (c *MicrosoftClient) packageBase(ctx context.Context, tool, appID string, flightID *string) (*microsoftBase, error) {
 	scope, err := resolveMicrosoftScope(appID, flightID)
 	if err != nil {
 		return nil, err
@@ -177,10 +177,10 @@ func (c *MicrosoftClient) previewPackages(tool, heading string, base *microsoftB
 
 // MicrosoftDeletePackagesArgs removes packages from an app.
 type MicrosoftDeletePackagesArgs struct {
-	AppID     string `json:"app_id" jsonschema:"the Store ID of the app, such as 9NBLGGH4R315"`
-	FlightID  string `json:"flight_id,omitempty" jsonschema:"the ID of a package flight, to act on its packages instead of the app's own"`
-	Positions []int  `json:"positions" jsonschema:"the positions to remove, counted from 1, as the packages tool lists them"`
-	Confirm   string `json:"confirm,omitempty" jsonschema:"a confirm token returned by a previous preview call; omit to preview"`
+	AppID     string  `json:"app_id" jsonschema:"the Store ID of the app, such as 9NBLGGH4R315"`
+	FlightID  *string `json:"flight_id,omitempty" jsonschema:"the ID of a package flight, to act on its packages instead of the app's own"`
+	Positions []int   `json:"positions" jsonschema:"the positions to remove, counted from 1, as the packages tool lists them"`
+	Confirm   string  `json:"confirm,omitempty" jsonschema:"a confirm token returned by a previous preview call; omit to preview"`
 }
 
 func runMicrosoftDeletePackages(ctx context.Context, c *MicrosoftClient, args MicrosoftDeletePackagesArgs) (WriteResult, error) {

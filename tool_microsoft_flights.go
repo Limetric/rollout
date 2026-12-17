@@ -218,12 +218,12 @@ func runMicrosoftDeleteFlight(ctx context.Context, c *MicrosoftClient, args Micr
 	if args.Confirm != "" {
 		return applyConfirmed(ctx, c, tool, args.Confirm)
 	}
-	scope, err := resolveMicrosoftScope(args.AppID, args.FlightID)
+	if strings.TrimSpace(args.FlightID) == "" {
+		return WriteResult{}, errors.New("a flight ID is required — pass --flight with one that `rollout microsoft flights` lists")
+	}
+	scope, err := resolveMicrosoftScope(args.AppID, &args.FlightID)
 	if err != nil {
 		return WriteResult{}, err
-	}
-	if scope.FlightID == "" {
-		return WriteResult{}, fmt.Errorf("a flight ID is required — pass --flight with one that `rollout microsoft flights --app %s` lists", scope.AppID)
 	}
 	product, err := c.getProduct(ctx, scope)
 	if err != nil {
@@ -427,7 +427,7 @@ func init() {
 
 	del := &microsoftDeleteFlightArgs
 	addMicrosoftAppFlag(microsoftDeleteFlightCmd, &del.AppID)
-	microsoftDeleteFlightCmd.Flags().StringVar(&del.FlightID, "flight", "", "ID of the flight, as `rollout microsoft flights` lists it")
+	microsoftDeleteFlightCmd.Flags().StringVar(&del.FlightID, "flight", "", "ID of the flight, as rollout microsoft flights lists it")
 	addConfirmFlag(microsoftDeleteFlightCmd, &del.Confirm)
 
 	microsoftFlightsCmd.AddCommand(microsoftCreateFlightCmd, microsoftDeleteFlightCmd)
