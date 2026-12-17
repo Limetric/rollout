@@ -1145,6 +1145,67 @@ func TestExeUpdateDetails(t *testing.T) {
 	}
 }
 
+// A group of properties is sent whole, so what rollout does not know in it has
+// to be sent along, and its loss has to be noticed.
+func TestExeDetailsKeepUnknownFields(t *testing.T) {
+	declarations := func(f *exeFake) map[string]any { return jsonObject(f.draft.Properties["productDeclarations"]) }
+	setup := func(t *testing.T) (*exeFake, WriteResult) {
+		f := newExeFake(t)
+		declarations(f)["futureFlag"] = "keep"
+		jsonObject(jsonList(f.draft.Properties["isSystemFeatureRequired"])[0])["futureNote"] = "keep"
+		yes := true
+		return f, previewExe(f, runExeUpdateDetails, ExeUpdateDetailsArgs{AppID: testExeID, AccessibilityTested: &yes, RecommendedHardware: []string{"Touch"}})
+	}
+	check := func(t *testing.T, f *exeFake, accessible bool) {
+		t.Helper()
+		if got := declarations(f); got["futureFlag"] != "keep" || got["accessibilitySupport"] != accessible {
+			t.Errorf("declarations = %v", got)
+		}
+		kept := false
+		for _, item := range jsonList(f.draft.Properties["isSystemFeatureRequired"]) {
+			entry := jsonObject(item)
+			kept = kept || entry["hardwareItemType"] == "Touch" && entry["futureNote"] == "keep" && entry["isRequired"] == true && entry["isRecommended"] == accessible
+		}
+		if !kept {
+			t.Errorf("hardware = %v", f.draft.Properties["isSystemFeatureRequired"])
+		}
+	}
+	t.Run("saved", func(t *testing.T) {
+		f, res := setup(t)
+		f.mustApply(res.ConfirmToken)
+		check(t, f, true)
+	})
+	t.Run("restored", func(t *testing.T) {
+		f, res := setup(t)
+		f.intercept = exeProblemAfter(f, 1)
+		if _, err := f.confirm(res.ConfirmToken); err == nil || !strings.Contains(err.Error(), "put back as it was") {
+			t.Errorf("error = %v", err)
+		}
+		check(t, f, false)
+	})
+	for name, returns := range map[string]bool{"lost, then back": true, "lost for good": false} {
+		t.Run(name, func(t *testing.T) {
+			f, res := setup(t)
+			f.intercept = func(w http.ResponseWriter, _ *http.Request, call string) bool {
+				if call != "PATCH /metadata" || returns && len(f.calls) > 1 {
+					return false
+				}
+				f.patch(f.bodies[len(f.bodies)-1])
+				delete(declarations(f), "futureFlag")
+				f.ok(w, nil)
+				return true
+			}
+			want := "still differs in properties.productDeclarations.futureFlag"
+			if returns {
+				want = "put back as it was"
+			}
+			if _, err := f.confirm(res.ConfirmToken); err == nil || !strings.Contains(err.Error(), "not saved as sent; it differs in properties.productDeclarations.futureFlag") || !strings.Contains(err.Error(), want) {
+				t.Errorf("error = %v, want %q", err, want)
+			}
+		})
+	}
+}
+
 func TestExeDetailsAreRestored(t *testing.T) {
 	f := newExeFake(t)
 	delete(f.draft.Properties, "supportContactInfo")

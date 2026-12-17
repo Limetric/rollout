@@ -240,15 +240,27 @@ func (a ExeUpdateDetailsArgs) hardware(content microsoftSubmission) ([]any, erro
 	if !changed {
 		return nil, nil
 	}
+	// An entry that exists keeps whatever else it holds.
+	entries := map[string]map[string]any{}
 	names := slices.Clone(exeHardwareNames)
 	for _, item := range jsonList(content[exeHardwareKey]) {
-		if name := hardwareName(item); name != "" && !has(names, name) {
+		name := hardwareName(item)
+		if name != "" && !has(names, name) {
 			names = append(names, name)
 		}
+		entries[strings.ToLower(name)] = maps.Clone(jsonObject(item))
 	}
 	var out []any
 	for _, name := range names {
-		out = append(out, map[string]any{"hardwareItemType": name, "isRequired": has(required, name), "isRecommended": has(recommended, name)})
+		entry := entries[strings.ToLower(name)]
+		if entry == nil {
+			entry = map[string]any{"hardwareItemType": name}
+		}
+		for key, on := range map[string]bool{"isRequired": has(required, name), "isRecommended": has(recommended, name)} {
+			spelled, _ := lookupFold(entry, key)
+			entry[spelled] = on
+		}
+		out = append(out, entry)
 	}
 	sortByHardware(out)
 	return out, nil

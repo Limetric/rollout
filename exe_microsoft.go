@@ -390,6 +390,21 @@ type exeDraft struct {
 	// unknown holds the fields that rollout has no name for, as JSON text by
 	// path. Edits leave them alone, but a submission publishes them too.
 	unknown map[string]string
+	// groups holds each nested object as it was read, by module path. The API
+	// is sent such an object whole, so it has to include what is unknown.
+	groups map[string]map[string]any
+}
+
+// differences names the fields in which the draft is not what was wanted, and
+// the unknown ones from before that are gone.
+func (d *exeDraft) differences(want microsoftSubmission, before *exeDraft) []string {
+	out := jsonDifferences(exeCanonical(want), d.canonical())
+	for _, path := range slices.Sorted(maps.Keys(before.unknown)) {
+		if _, ok := d.unknown[path]; !ok {
+			out = append(out, path)
+		}
+	}
+	return out
 }
 
 // noteUnknown adds the fields of an object that are not among the known ones.
@@ -433,7 +448,7 @@ func lookupFold(m map[string]any, key string) (spelled string, value any) {
 
 // readExeDraft loads the listings, images and app-level fields.
 func (c *MicrosoftClient) readExeDraft(ctx context.Context, appID string) (*exeDraft, error) {
-	draft := &exeDraft{content: microsoftSubmission{}, assets: map[string]exeAsset{}, spelled: map[string]string{}, unknown: map[string]string{}}
+	draft := &exeDraft{content: microsoftSubmission{}, assets: map[string]exeAsset{}, spelled: map[string]string{}, unknown: map[string]string{}, groups: map[string]map[string]any{}}
 
 	var listings struct {
 		Listings []map[string]any `json:"listings"`
@@ -521,6 +536,7 @@ func (c *MicrosoftClient) readExeDraft(ctx context.Context, appID string) (*exeD
 				spelled, value := lookupFold(object, parent)
 				draft.spelled[module+"/"+parent] = spelled
 				object = jsonObject(value)
+				draft.groups[module+"/"+parent] = object
 			}
 			spelled, value := lookupFold(object, name)
 			draft.spelled[module+"/"+key] = spelled
@@ -611,16 +627,13 @@ func (d *exeDraft) patch(changes map[string]any) map[string]any {
 			continue
 		}
 		whole := map[string]any{}
+		maps.Copy(whole, d.groups[module+"/"+parent])
 		for _, sibling := range exeModuleKeys[module] {
 			if !strings.HasPrefix(sibling, parent+"/") {
 				continue
 			}
 			siblingPath := module + "/" + sibling
-			value, changed := changes[siblingPath]
-			if !changed {
-				value = d.content[siblingPath]
-			}
-			if value != nil {
+			if value, changed := changes[siblingPath]; changed {
 				whole[d.spelled[siblingPath]] = value
 			}
 		}

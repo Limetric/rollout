@@ -298,7 +298,7 @@ func (w *exeWrite) run(ctx context.Context) (exeStatus, []string, error) {
 		return status, nil, fmt.Errorf("read the draft back: %w", err)
 	}
 	unverified := w.alignImages(ctx, w.after, saved)
-	if diff := jsonDifferences(exeCanonical(w.after), saved.canonical()); len(diff) > 0 {
+	if diff := saved.differences(w.after, w.before); len(diff) > 0 {
 		return status, nil, fmt.Errorf("the draft was not saved as sent; it differs in %s", listSome(diff))
 	}
 	return status, unverified, nil
@@ -618,7 +618,7 @@ func (w *exeWrite) takeBack(ctx context.Context, cause error) error {
 		return fmt.Errorf("%w — whether the draft was put back is unknown (%v); %s", cause, err, check)
 	}
 	unverified := w.alignImages(ctx, w.before.content, now)
-	if diff := jsonDifferences(w.before.canonical(), now.canonical()); len(diff) > 0 {
+	if diff := now.differences(w.before.content, w.before); len(diff) > 0 {
 		reason := ""
 		if failed != nil {
 			reason = fmt.Sprintf(" (%v)", failed)
