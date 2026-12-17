@@ -245,7 +245,8 @@ func assetURL(id string) string { return "https://blobs.example/" + id + "?" + t
 // what is sent replaces the whole value.
 func (f *exeFake) patch(body map[string]any) {
 	for _, item := range jsonList(body["listingsToAdd"]) {
-		f.draft.Listings[jsonText(item)] = map[string]any{"language": item}
+		// A new listing comes with empty fields, also ones rollout has no name for.
+		f.draft.Listings[jsonText(item)] = map[string]any{"language": item, "futureField": "", "futureFlag": false}
 		f.draft.Assets[jsonText(item)] = map[string][]exeFakeAsset{}
 	}
 	if listing := jsonObject(body["listings"]); listing != nil {
@@ -683,6 +684,13 @@ func TestExeEditsByOthersSurvive(t *testing.T) {
 			},
 			calls: "PATCH /metadata, POST /listings/assets/create, BLOB PUT primary.example/new1, PUT /listings/assets/commit, PATCH /metadata",
 			want:  "en-us images: no longer what was saved, so left alone"},
+		"unknown field of a new listing": {preview: add, at: "PUT /listings/assets/commit", fails: true,
+			edit: func(f *exeFake) {
+				maps.Copy(f.draft.Listings["fr-fr"], map[string]any{"futureField": "theirs"})
+			},
+			kept:  func(f *exeFake) bool { return f.draft.Listings["fr-fr"]["futureField"] == "theirs" },
+			calls: "PATCH /metadata, POST /listings/assets/create, BLOB PUT primary.example/new1, BLOB PUT primary.example/new2, PUT /listings/assets/commit",
+			want:  "fr-fr listing text: no longer what was saved, so left alone"},
 		"images added to a new listing": {preview: add, at: "BLOB PUT", skip: 1,
 			edit: func(f *exeFake) {
 				f.draft.Assets["fr-fr"]["screenshots"] = []exeFakeAsset{{ID: "theirs", W: 1920, H: 1080}}

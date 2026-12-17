@@ -408,6 +408,17 @@ func (d *exeDraft) differences(want microsoftSubmission, before *exeDraft) []str
 	return out
 }
 
+// hasUnknown tells whether a field without a name in rollout holds a value.
+func (d *exeDraft) hasUnknown(prefix string) bool {
+	for path, text := range d.unknown {
+		empty := slices.Contains([]string{`""`, "[]", "{}", "false"}, strings.TrimSpace(text))
+		if strings.HasPrefix(path, prefix) && !empty {
+			return true
+		}
+	}
+	return false
+}
+
 // noteUnknown adds the fields of an object that are not among the known ones.
 // Addresses lose their query, because a signed one is different on every read.
 func noteUnknown(unknown map[string]string, path string, object map[string]any, known ...string) error {
