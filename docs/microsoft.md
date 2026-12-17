@@ -329,8 +329,9 @@ submission.
 **Submitting takes the whole draft.** That includes whatever was changed in
 Partner Center. The API cannot show the published version, so `rollout` cannot
 tell you what is different from it. The preview lists everything in the draft
-instead, with long texts shortened. Submitting takes two confirmations, and a
-submission cannot be withdrawn through the API.
+instead, with long texts shortened, and names the fields that `rollout` does not
+know. If any of it changes before you confirm, nothing is submitted. Submitting
+takes two confirmations, and a submission cannot be withdrawn through the API.
 
 **A failed edit is put back.** The API saves one listing or one set of images at
 a time. When a later step fails, `rollout` restores what it had already changed,

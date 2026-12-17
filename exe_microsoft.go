@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -386,6 +387,27 @@ type exeDraft struct {
 	// spelled maps a module path to the key the API used for it. Microsoft's
 	// documentation and its own client differ in capitals.
 	spelled map[string]string
+	// unknown holds the fields that rollout has no name for, as JSON text by
+	// path. Edits leave them alone, but a submission publishes them too.
+	unknown map[string]string
+}
+
+// noteUnknown adds the fields of an object that are not among the known ones.
+// Addresses lose their query, because a signed one is different on every read.
+func noteUnknown(unknown map[string]string, path string, object map[string]any, known ...string) error {
+	for key, value := range object {
+		if value == nil || slices.ContainsFunc(known, func(k string) bool { return strings.EqualFold(k, key) }) {
+			continue
+		}
+		var text bytes.Buffer
+		encoder := json.NewEncoder(&text)
+		encoder.SetEscapeHTML(false)
+		if err := encoder.Encode(value); err != nil {
+			return fmt.Errorf("read %s.%s: %w", path, key, err)
+		}
+		unknown[path+"."+key] = withoutSignatures(text.String())
+	}
+	return nil
 }
 
 // canonical is what two drafts are compared by.
@@ -411,7 +433,7 @@ func lookupFold(m map[string]any, key string) (spelled string, value any) {
 
 // readExeDraft loads the listings, images and app-level fields.
 func (c *MicrosoftClient) readExeDraft(ctx context.Context, appID string) (*exeDraft, error) {
-	draft := &exeDraft{content: microsoftSubmission{}, assets: map[string]exeAsset{}, spelled: map[string]string{}}
+	draft := &exeDraft{content: microsoftSubmission{}, assets: map[string]exeAsset{}, spelled: map[string]string{}, unknown: map[string]string{}}
 
 	var listings struct {
 		Listings []map[string]any `json:"listings"`
@@ -435,6 +457,9 @@ func (c *MicrosoftClient) readExeDraft(ctx context.Context, appID string) (*exeD
 			if value != nil {
 				base[key] = value
 			}
+		}
+		if err := noteUnknown(draft.unknown, "listings."+locale, raw, append(exeListingKeys(), "requirements", "language")...); err != nil {
+			return nil, err
 		}
 		byLocale[locale] = map[string]any{"baseListing": base}
 	}
@@ -483,12 +508,16 @@ func (c *MicrosoftClient) readExeDraft(ctx context.Context, appID string) (*exeD
 			return nil, fmt.Errorf("read the %s: %w", module, err)
 		}
 		_, fields := lookupFold(data, module)
+		// The names of a nested object's known fields, by that object.
+		known := map[string][]string{}
 		for _, key := range exeModuleKeys[module] {
 			object := jsonObject(fields)
 			parent, name, nested := strings.Cut(key, "/")
+			known[""] = append(known[""], parent)
 			if !nested {
 				name = parent
 			} else {
+				known[parent] = append(known[parent], name)
 				spelled, value := lookupFold(object, parent)
 				draft.spelled[module+"/"+parent] = spelled
 				object = jsonObject(value)
@@ -497,6 +526,16 @@ func (c *MicrosoftClient) readExeDraft(ctx context.Context, appID string) (*exeD
 			draft.spelled[module+"/"+key] = spelled
 			if value != nil {
 				draft.content[module+"/"+key] = value
+			}
+		}
+		for parent, names := range known {
+			path, object := module, jsonObject(fields)
+			if parent != "" {
+				_, value := lookupFold(object, parent)
+				path, object = module+"."+parent, jsonObject(value)
+			}
+			if err := noteUnknown(draft.unknown, path, object, names...); err != nil {
+				return nil, err
 			}
 		}
 	}
@@ -603,14 +642,28 @@ type exePackage struct {
 	Parameters    string   `json:"installerParameters"`
 }
 
-func (c *MicrosoftClient) exePackages(ctx context.Context, appID string) ([]exePackage, error) {
+// exePackages reads the installers, and adds what rollout has no name for to
+// unknown.
+func (c *MicrosoftClient) exePackages(ctx context.Context, appID string, unknown map[string]string) ([]exePackage, error) {
 	var data struct {
-		Packages []exePackage `json:"packages"`
+		Packages []json.RawMessage `json:"packages"`
 	}
 	if _, err := c.exeCall(ctx, http.MethodGet, appID, "/packages", nil, &data); err != nil {
 		return nil, fmt.Errorf("read the packages: %w", err)
 	}
-	return data.Packages, nil
+	packages := make([]exePackage, len(data.Packages))
+	for i, raw := range data.Packages {
+		var fields map[string]any
+		if err := errors.Join(json.Unmarshal(raw, &packages[i]), json.Unmarshal(raw, &fields)); err != nil {
+			return nil, fmt.Errorf("read the packages: %w", err)
+		}
+		err := noteUnknown(unknown, fmt.Sprintf("packages.%d", i+1), fields,
+			"packageId", "packageUrl", "packageType", "languages", "architectures", "installerParameters")
+		if err != nil {
+			return nil, err
+		}
+	}
+	return packages, nil
 }
 
 // withoutQuery is an address fit for display.

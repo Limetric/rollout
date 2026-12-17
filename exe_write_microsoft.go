@@ -647,7 +647,7 @@ func (c *MicrosoftClient) readExeSubmission(ctx context.Context, appID string) (
 	if err != nil {
 		return nil, err
 	}
-	packages, err := c.exePackages(ctx, appID)
+	packages, err := c.exePackages(ctx, appID, draft.unknown)
 	if err != nil {
 		return nil, err
 	}
@@ -655,7 +655,7 @@ func (c *MicrosoftClient) readExeSubmission(ctx context.Context, appID string) (
 }
 
 func (s *exeSubmission) digest() (string, error) {
-	return jsonDigest(map[string]any{"draft": s.draft.canonical(), "packages": s.packages})
+	return jsonDigest(map[string]any{"draft": s.draft.canonical(), "packages": s.packages, "unknown": s.draft.unknown})
 }
 
 // describe lists the whole draft. The API cannot show the published version,
@@ -708,6 +708,9 @@ func (s *exeSubmission) describe() []string {
 	}
 	if len(s.packages) == 0 {
 		out = append(out, "packages: none")
+	}
+	if len(s.draft.unknown) > 0 {
+		out = append(out, "set too, but not known to rollout (values not shown): "+strings.Join(slices.Sorted(maps.Keys(s.draft.unknown)), ", "))
 	}
 	return out
 }

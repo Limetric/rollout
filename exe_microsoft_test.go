@@ -1210,7 +1210,7 @@ func TestExeSubmitShowsTheWholeDraft(t *testing.T) {
 		"category: DeveloperTools", "subcategory: Database", "website: https://contoso.com", "support_contact: help@contoso.com",
 		"certification_notes: 14 characters (text not shown)", "depends_on_drivers: true", "required_hardware: Touch", "recommended_hardware: Mouse",
 		"discoverability: DISCOVERABLE", "markets (3): BR, DE, US", "system requirement Memory: minimum 1GB, recommended 4GB",
-		"pricing: PAID", "free_trial: NO_FREE_TRIAL", "package exe X64 for en-us: https://contoso.com/setup.exe", "cannot show what is published",
+		"pricing: PAID", "free_trial: NO_FREE_TRIAL", "package exe X64 for en-us: https://contoso.com/setup.exe", "(values not shown): listings.en-us.futureField\n", "cannot show what is published",
 	} {
 		if !strings.Contains(preview, want) {
 			t.Errorf("the preview lacks %q:\n%s", want, preview)
@@ -1228,6 +1228,18 @@ func TestExeSubmitShowsTheWholeDraft(t *testing.T) {
 func TestExeSubmit(t *testing.T) {
 	f := newExeFake(t)
 	before := f.snapshot()
+	// A signed address is different on every read, which is not a change.
+	reads := 0
+	f.intercept = func(w http.ResponseWriter, _ *http.Request, call string) bool {
+		if call != "GET /metadata/listings" {
+			return false
+		}
+		reads++
+		listing := maps.Clone(f.draft.Listings["en-us"])
+		listing["futureField"] = fmt.Sprintf("https://blobs.example/a.mp4?sig=s3cret&read=%d", reads)
+		f.ok(w, map[string]any{"listings": []any{listing, f.draft.Listings["de-de"]}})
+		return true
+	}
 	res, err := f.submitTwice()
 	if err != nil || !res.Applied || res.EditID != "900" || !strings.Contains(res.Detail, "--submission 900") {
 		t.Fatalf("submit = %+v, %v", res, err)
@@ -1247,10 +1259,16 @@ func TestExeSubmitRefusals(t *testing.T) {
 		want   string
 		calls  int
 	}{
-		"package changed": {func(f *exeFake) { f.draft.Packages[0]["packageUrl"] = "https://contoso.com/other.exe" }, "the draft changed", 0},
-		"text changed":    {func(f *exeFake) { f.draft.Listings["en-us"]["description"] = "Other" }, "the draft changed", 0},
-		"not ready":       {func(f *exeFake) { f.ready = false }, "not ready", 0},
-		"already active":  {func(f *exeFake) { f.ongoing, f.submissions["77"] = "77", "INPROGRESS" }, "still in progress", 0},
+		"package changed":       {func(f *exeFake) { f.draft.Packages[0]["packageUrl"] = "https://contoso.com/other.exe" }, "the draft changed", 0},
+		"unknown field changed": {func(f *exeFake) { f.draft.Listings["en-us"]["futureField"] = "other" }, "the draft changed", 0},
+		"unknown field added":   {func(f *exeFake) { f.draft.Availability["futureDate"] = "2030-01-01" }, "the draft changed", 0},
+		"unknown nested field": {func(f *exeFake) {
+			jsonObject(f.draft.Properties["productDeclarations"])["futureFlag"] = true
+		}, "the draft changed", 0},
+		"unknown package field": {func(f *exeFake) { f.draft.Packages[0]["futureSize"] = 12 }, "the draft changed", 0},
+		"text changed":          {func(f *exeFake) { f.draft.Listings["en-us"]["description"] = "Other" }, "the draft changed", 0},
+		"not ready":             {func(f *exeFake) { f.ready = false }, "not ready", 0},
+		"already active":        {func(f *exeFake) { f.ongoing, f.submissions["77"] = "77", "INPROGRESS" }, "still in progress", 0},
 		"started while checking": {func(f *exeFake) {
 			f.intercept = func(_ http.ResponseWriter, _ *http.Request, call string) bool {
 				if call == "GET /packages" {
