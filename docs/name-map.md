@@ -189,6 +189,13 @@ developer account id (`--developer-id`, `PLAY_DEVELOPER_ID`, or
 | `rollout microsoft trailers delete` | `microsoft_delete_trailers` |
 | `rollout microsoft details` | `microsoft_details` |
 | `rollout microsoft details set` | `microsoft_update_details` |
+| `rollout microsoft packages` | `microsoft_packages` |
+| `rollout microsoft packages upload` | `microsoft_upload_packages` |
+| `rollout microsoft packages delete` | `microsoft_delete_packages` |
+| `rollout microsoft rollout` | `microsoft_rollout` |
+| `rollout microsoft rollout set` | `microsoft_update_rollout` |
+| `rollout microsoft rollout halt` | `microsoft_halt_rollout` |
+| `rollout microsoft rollout finalize` | `microsoft_finalize_rollout` |
 | `rollout microsoft submission status` | `microsoft_submission_status` |
 | `rollout microsoft exe listing` | `microsoft_exe_listing` |
 | `rollout microsoft exe listing set` | `microsoft_update_exe_listing` |

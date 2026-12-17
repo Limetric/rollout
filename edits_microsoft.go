@@ -25,6 +25,8 @@ type microsoftEdits struct {
 	// Trailers, when SetTrailers is true, is the complete new list.
 	SetTrailers bool                   `json:"set_trailers,omitempty"`
 	Trailers    []microsoftTrailerItem `json:"trailers,omitempty"`
+	// Packages, when set, is the complete new set of packages.
+	Packages *microsoftPackagesEdit `json:"packages,omitempty"`
 }
 
 type microsoftListingEdit struct {
@@ -97,6 +99,13 @@ func (e *microsoftEdits) files() []*microsoftFile {
 			add(trailer.Assets[locale].Thumbnail)
 		}
 	}
+	if e.Packages != nil {
+		for _, item := range e.Packages.Items {
+			if item.File != nil {
+				add(&item.File.microsoftFile)
+			}
+		}
+	}
 	return out
 }
 
@@ -136,9 +145,16 @@ func (e *microsoftEdits) apply(sub microsoftSubmission) error {
 		return err
 	}
 	if e.SetTrailers {
-		return e.applyTrailers(sub)
+		if err := e.applyTrailers(sub); err != nil {
+			return err
+		}
 	}
-	return nil
+	if e.Packages == nil {
+		sub.setRollout(0)
+		return nil
+	}
+	sub.setRollout(e.Packages.Percentage)
+	return e.Packages.apply(sub)
 }
 
 func (e *microsoftEdits) applyMarkets(sub microsoftSubmission) error {
@@ -482,6 +498,9 @@ func (e *microsoftEdits) describeEdits(schema *microsoftSchema, before, after mi
 	}
 	if e.SetTrailers {
 		out = append(out, e.describeTrailers(jsonList(before["trailers"]))...)
+	}
+	if e.Packages != nil {
+		out = append(out, e.Packages.describe(before)...)
 	}
 	return out
 }

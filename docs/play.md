@@ -1842,7 +1842,7 @@ blocked_operations = ["halt_release"]  # PLAY_BLOCKED_OPS=halt_release
 | Setting | Effect |
 | --- | --- |
 | `production_lock` | Every write touching `production` takes a second confirmation |
-| `max_rollout_fraction` | Refuses a write past this fraction. Completing a release counts as 1.0, so `0.2` lets CI stage and grow a rollout but never finish one |
+| `max_rollout_fraction` | Refuses a write past this fraction. Completing a release counts as 1.0, so `0.2` lets CI stage and grow a rollout but never finish one. Also limits [Microsoft Store packages](microsoft.md#gradual-rollouts) |
 | `blocked_operations` | Refuses these tools outright |
 
 They are re-checked when a token is confirmed, not only when it is issued, so

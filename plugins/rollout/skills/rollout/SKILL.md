@@ -1,6 +1,6 @@
 ---
 name: rollout
-description: Use when working with Google Play — checking what version is live, staging or growing a rollout, promoting a build between tracks, halting a bad release, editing store listings, managing in-app products and subscriptions, replying to reviews, reading crash/ANR vitals, or pulling install, rating, and revenue numbers from the CSV report exports. Drives the `rollout` CLI. Triggers include "google play", "play console", "staged rollout", "release notes", "store listing", "app bundle", "crash rate", "ANR", "promote to production", "in-app product", "subscription", "base plan", "offer", "how many installs", "download numbers", "app revenue", "average rating". Also use for Microsoft Store (Partner Center) apps: store listings, screenshots, trailers, app properties and certification status.
+description: Use when working with Google Play — checking what version is live, staging or growing a rollout, promoting a build between tracks, halting a bad release, editing store listings, managing in-app products and subscriptions, replying to reviews, reading crash/ANR vitals, or pulling install, rating, and revenue numbers from the CSV report exports. Drives the `rollout` CLI. Triggers include "google play", "play console", "staged rollout", "release notes", "store listing", "app bundle", "crash rate", "ANR", "promote to production", "in-app product", "subscription", "base plan", "offer", "how many installs", "download numbers", "app revenue", "average rating". Also use for Microsoft Store (Partner Center) apps: store listings, screenshots, trailers, app properties, package uploads, gradual rollouts and certification status.
 ---
 
 # rollout — Google Play via the `rollout` CLI
@@ -448,9 +448,9 @@ unless the user has the CSV they mean to publish.
 ## Microsoft Store
 
 `rollout microsoft …` talks to Partner Center. It edits the listings, images,
-trailers and properties of packaged (MSIX) apps. MSI and EXE apps work
-differently; see below. Packages and prices are not supported yet, so point the
-user to Partner Center for those.
+trailers, properties and packages of packaged (MSIX) apps. MSI and EXE apps work
+differently; see below. Prices, package flights and the installers of MSI and EXE
+apps are not supported yet, so point the user to Partner Center for those.
 
 ```bash
 rollout doctor microsoft               # is the sign-in working?
@@ -458,7 +458,9 @@ rollout microsoft apps --format table  # Store IDs, for --app
 rollout microsoft listing --app 9NBLGGH4R315 --locale en-us
 rollout microsoft listing set --app 9NBLGGH4R315 --locale en-us --release-notes "Faster startup"
 rollout microsoft listing sync --app 9NBLGGH4R315 --dir metadata/microsoft --images
+rollout microsoft packages upload --app 9NBLGGH4R315 --file Contoso.msixbundle --replace-all --rollout-percentage 10
 rollout microsoft submission status --app 9NBLGGH4R315
+rollout microsoft rollout set --app 9NBLGGH4R315 --percentage 50   # once it is live
 ```
 
 - **Confirming sends the app to certification.** It is not a draft save. Show the
@@ -472,6 +474,13 @@ rollout microsoft submission status --app 9NBLGGH4R315
   status` first. Do not repeat the command.
 - Reads show the published version. A submission in progress appears as
   `pending_submission`.
+- **Percentages are 1 to 100** here, not fractions as for Google Play.
+- **An upload without `--rollout-percentage` reaches every customer at once.**
+  Suggest a gradual rollout unless the user already decided.
+- **A rollout blocks the next update** until `rollout finalize` (everybody gets
+  the packages) or `rollout halt` (nobody else does). Neither can be undone, so
+  ask the user which one. After a halt, new packages come first; other changes
+  are refused until then.
 - A refusal about the app's price means the API cannot keep it. Do not look for
   a way around it: send the user to Partner Center.
 - Leaving a field out keeps it. Empty one with `--clear <field>`.
@@ -515,7 +524,8 @@ Every command below is `rollout play <command>`; the shared ones (`confirm`,
 
 **Microsoft Store reads**, run as `rollout <command>`: `microsoft apps`,
 `microsoft listing`, `microsoft images`, `microsoft trailers`,
-`microsoft details`, `microsoft submission status`, `microsoft exe listing`,
+`microsoft details`, `microsoft packages`, `microsoft rollout`,
+`microsoft submission status`, `microsoft exe listing`,
 `microsoft exe images`, `microsoft exe details`,
 `microsoft exe submission status`.
 
@@ -523,7 +533,10 @@ Every command below is `rollout play <command>`; the shared ones (`confirm`,
 `microsoft listing sync`, `microsoft images upload`, `microsoft images reorder`,
 `microsoft images delete`, `microsoft trailers upload`,
 `microsoft trailers reorder`, `microsoft trailers delete`,
-`microsoft details set`, `microsoft exe listing set`,
+`microsoft details set`, `microsoft packages upload`,
+`microsoft packages delete`, `microsoft rollout set`,
+`microsoft rollout halt`, `microsoft rollout finalize`,
+`microsoft exe listing set`,
 `microsoft exe listing sync`, `microsoft exe images upload`,
 `microsoft exe images reorder`, `microsoft exe images delete`,
 `microsoft exe details set`, `microsoft exe submission submit`.

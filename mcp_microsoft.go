@@ -26,6 +26,12 @@ func registerMicrosoftTools(ctx context.Context, reg *toolRegistrar) error {
 	addTool(reg, client, "details",
 		"Read a packaged app's published properties: category, declarations, certification notes, visibility, market availability and publication timing.",
 		runMicrosoftDetails)
+	addTool(reg, client, "packages",
+		"List a packaged app's published packages with their position, version, architecture and device families.",
+		runMicrosoftPackages)
+	addTool(reg, client, "rollout",
+		"Show whether a packaged app's newest packages are being rolled out gradually, and to what percentage of customers.",
+		runMicrosoftRollout)
 	addTool(reg, client, "submission_status",
 		"Show whether a submission is a draft, in certification, rejected, waiting for publication or live, with the errors and certification reports behind it.",
 		runMicrosoftSubmissionStatus)
@@ -57,6 +63,22 @@ func registerMicrosoftTools(ctx context.Context, reg *toolRegistrar) error {
 	addTool(reg, client, "update_details",
 		"Change a packaged app's category, declarations, certification notes, visibility, market availability or publication timing. Prices and packages are never touched. Returns a preview and a confirm token; confirming sends a new submission to certification.",
 		runMicrosoftUpdateDetails)
+
+	addTool(reg, client, "upload_packages",
+		"Publish new packages of a packaged app, to every customer or to a percentage first. Published packages stay unless named in replace. Returns a preview and a confirm token; confirming sends a new submission to certification. Without a percentage it takes two confirmations.",
+		runMicrosoftUploadPackages)
+	addTool(reg, client, "delete_packages",
+		"Stop offering published packages, by position. Returns a preview and a confirm token; confirming sends a new submission to certification.",
+		runMicrosoftDeletePackages)
+	addTool(reg, client, "update_rollout",
+		"Change the percentage of customers who get the newest packages while a gradual rollout is in progress. Returns a preview and a confirm token; confirming takes effect at once.",
+		runMicrosoftUpdateRollout)
+	addTool(reg, client, "halt_rollout",
+		"Stop a gradual rollout. Customers who have the new packages keep them, and it cannot be resumed. Returns a preview and a confirm token, and takes two confirmations.",
+		runMicrosoftHaltRollout)
+	addTool(reg, client, "finalize_rollout",
+		"End a gradual rollout by giving the new packages to every customer, which cannot be undone. Returns a preview and a confirm token, and takes two confirmations.",
+		runMicrosoftFinalizeRollout)
 
 	addTool(reg, client, "exe_listing",
 		"Read the listing text in the draft of an MSI or EXE app, per locale. The published version cannot be read.",

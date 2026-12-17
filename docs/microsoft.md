@@ -10,6 +10,8 @@ How to connect `rollout` to Partner Center, and what it can do there today.
 - [Changing an app](#changing-an-app)
 - [Syncing a directory](#syncing-a-directory)
 - [Images and trailers](#images-and-trailers)
+- [Packages](#packages)
+- [Gradual rollouts](#gradual-rollouts)
 - [MSI and EXE apps](#msi-and-exe-apps)
 - [What each kind of app supports](#what-each-kind-of-app-supports)
 - [What the API cannot change](#what-the-api-cannot-change)
@@ -128,11 +130,18 @@ are missing, so a setup that only uses Google Play needs no changes.
 | `rollout microsoft trailers delete` | `microsoft_delete_trailers` | remove trailers by position |
 | `rollout microsoft details` | `microsoft_details` | category, declarations, certification notes, visibility, markets and publication timing |
 | `rollout microsoft details set` | `microsoft_update_details` | change those |
+| `rollout microsoft packages` | `microsoft_packages` | published packages with version, architecture and device families |
+| `rollout microsoft packages upload` | `microsoft_upload_packages` | publish new packages, to everybody or to a percentage first |
+| `rollout microsoft packages delete` | `microsoft_delete_packages` | stop offering packages, by position |
+| `rollout microsoft rollout` | `microsoft_rollout` | how far the newest packages are rolled out |
+| `rollout microsoft rollout set` | `microsoft_update_rollout` | change the percentage of a running rollout |
+| `rollout microsoft rollout halt` | `microsoft_halt_rollout` | stop handing out the new packages |
+| `rollout microsoft rollout finalize` | `microsoft_finalize_rollout` | give the new packages to everybody |
 | `rollout microsoft submission status` | `microsoft_submission_status` | whether a submission is in certification, rejected or live, and why |
 
 These use the
 [submission API for packaged (MSIX) apps](https://learn.microsoft.com/en-us/windows/uwp/monetize/manage-app-submissions).
-Packages, prices, package flights and gradual rollouts are not supported yet.
+Prices and package flights are not supported yet.
 
 Every command takes `--app` with the Store ID that `rollout microsoft apps`
 shows. There is no default app.
@@ -218,8 +227,12 @@ own price is refused, because excluding it would erase that price.
 confirmation. Any command that takes away two or more published ones, or the last
 of its kind, takes two.
 
-`blocked_operations` in `[play.safety]` (or `PLAY_BLOCKED_OPS`) matches tool names
-without their platform, so blocking `update_listing` blocks it for both stores.
+**Guard rails.** Two settings in `[play.safety]` count for both stores.
+`blocked_operations` (or `PLAY_BLOCKED_OPS`) matches tool names without their
+platform, so blocking `update_listing` blocks it for both. `max_rollout_fraction`
+(or `PLAY_MAX_ROLLOUT_FRACTION`) also limits the packages of Microsoft Store
+apps: with `0.2`, a rollout stops at 20%, and neither finalizing one nor
+uploading packages for everybody is possible.
 
 ## Syncing a directory
 
@@ -298,6 +311,66 @@ thumbnail per locale: an MP4 or MOV video of up to 2 GB, with a 1920×1080 PNG
 thumbnail. The video itself must be 1920×1080 as well, which Partner Center
 checks and `rollout` does not. The API accepts trailers only for apps that
 Microsoft has given the permission, and `rollout` says so when one has not.
+
+## Packages
+
+```bash
+rollout microsoft packages --app 9NBLGGH4R315     # what is published
+rollout microsoft packages upload --app 9NBLGGH4R315 \
+  --file Contoso.msixbundle --replace-all --rollout-percentage 10
+```
+
+`upload` takes `.msix`, `.appx`, `.msixbundle`, `.appxbundle`, `.msixupload` and
+`.appxupload` files of up to 25 GB. It reads the manifest in each and refuses a
+package that belongs to another app or publisher. The preview shows version,
+architecture, size and SHA-256, and a file that changes before you confirm is
+refused. Uploading needs free space for a second copy in the temporary
+directory. Testing the packages with the Windows App Certification Kit is up to
+you.
+
+**Published packages stay** unless you name them with `--replace 1,2`, or pass
+`--replace-all`. The Store gives a device the highest version that it can run, so
+an old package next to a new one is harmless, but one that is *newer* than your
+upload wins. The preview warns about that. Two packages with the same version
+and architecture are refused.
+
+**Without `--rollout-percentage`, every customer gets the new packages at once.**
+That takes two confirmations, because nothing takes an update back from a device.
+
+`packages delete --position 2` stops offering a package. Customers who have it
+keep it.
+
+A package keeps its name and gets part of its hash added to it. `rollout`
+recognizes it by that, and does not send a package again that is already
+published.
+
+## Gradual rollouts
+
+A rollout gives new packages to a random share of the customers who have the app,
+on Windows 10 build 10586 or later. Listing changes in the same submission are
+for everybody. The percentage counts from the moment the submission is
+published.
+
+```bash
+rollout microsoft rollout --app 9NBLGGH4R315                       # how far is it?
+rollout microsoft rollout set --app 9NBLGGH4R315 --percentage 50
+rollout microsoft rollout finalize --app 9NBLGGH4R315              # everybody
+rollout microsoft rollout halt --app 9NBLGGH4R315                  # stop
+```
+
+These act on the published submission. A confirmed change takes effect without
+certification.
+
+- **Percentages go from 1 to 100**, unlike Google Play's fractions.
+- **100% is not the end.** Some devices keep getting the old packages until you
+  finalize, and the app takes no other update before you finalize or halt.
+- **Halting and finalizing cannot be undone**, so they take two confirmations.
+  After a halt, customers who have the new packages keep them.
+- **After a halt, update the packages first.** The next submission starts as a
+  copy of the halted one. `rollout` refuses changes to listings or details until
+  you upload fixed packages or delete the halted ones, because the halted
+  packages would go out again. The preview names the ones that would stay, and
+  the earlier packages that customers still get but the update does not hold.
 
 ## MSI and EXE apps
 
@@ -407,7 +480,9 @@ again.
 | Markets | yes | yes, including future ones |
 | Publication date | yes | not in the API |
 | Removing a locale | Partner Center only | Partner Center only |
-| Prices, packages | not yet | not yet |
+| Packages | yes, uploaded from your computer | not yet |
+| Gradual rollouts | yes | not offered by the Store |
+| Prices | not yet | not yet |
 
 ## What the API cannot change
 
@@ -425,6 +500,8 @@ For packaged apps:
   apps and apps with an older price tier work.
 - **Deleting a listing locale** and the older per-platform listing overrides.
   Both are kept as they are.
+- **Copying packages from a package flight** into the app. Upload the same file
+  instead.
 - **Apps with mandatory updates or Store-managed consumables.** The API refuses
   them with a 409.
 - **A submission after someone edits it in Partner Center.** The API no longer

@@ -170,6 +170,9 @@ func (s microsoftSubmission) canonical() map[string]any {
 	out := map[string]any{}
 	for _, key := range microsoftSettableKeys {
 		value := s[key]
+		if key == microsoftPackagesKey {
+			value = canonicalPackages(jsonList(value))
+		}
 		if key == "targetPublishDate" {
 			value = nil
 			// The date is a placeholder in every other mode.
@@ -282,6 +285,14 @@ func jsonDigest(canonical map[string]any) (string, error) {
 // something different, such as listings.en-us.baseListing.description.
 func submissionDifferences(a, b microsoftSubmission) []string {
 	return jsonDifferences(a.canonical(), b.canonical())
+}
+
+// contentDifferences is submissionDifferences without the rollout settings,
+// which belong to one submission rather than to the app's content.
+func contentDifferences(a, b microsoftSubmission) []string {
+	return slices.DeleteFunc(submissionDifferences(a, b), func(path string) bool {
+		return path == microsoftRolloutPath || strings.HasPrefix(path, microsoftRolloutPath+".")
+	})
 }
 
 // jsonDifferences names the paths at which two canonical documents differ.
@@ -448,6 +459,12 @@ func (c *MicrosoftClient) readPublished(ctx context.Context, appID string) (Micr
 type microsoftBase struct {
 	app microsoftApplication
 	sub microsoftSubmission
+	// halted holds the positions of the packages whose rollout was halted. They
+	// are still part of the submission, but customers do not get them.
+	halted []int
+	// replaced holds the packages that a halted rollout was to replace. Customers
+	// still get them, although the submission does not list them.
+	replaced []MicrosoftPackage
 }
 
 // writableBase loads the published submission and refuses an app that cannot
@@ -481,11 +498,65 @@ func (c *MicrosoftClient) writableBase(ctx context.Context, appID string) (*micr
 	if price := jsonText(jsonObject(sub["pricing"])["priceId"]); price == "" || price == "Base" {
 		return nil, errors.New("the app's price was set with Partner Center's current pricing, which the API can neither read nor keep — any update through it would be refused or change the price, so make this change in Partner Center")
 	}
-	rollout := jsonObject(jsonObject(sub["packageDeliveryOptions"])["packageRollout"])
-	if rollout["packageRolloutStatus"] == "PackageRolloutInProgress" {
-		return nil, errors.New("a gradual package rollout is in progress — finalize or halt it in Partner Center before updating the app")
+	base := &microsoftBase{app: app, sub: sub}
+	switch stage := sub.rollout().stage(); stage {
+	case "none", "finalized":
+	case "halted":
+		if base.halted, base.replaced, err = c.haltedPackages(ctx, appID, sub); err != nil {
+			return nil, err
+		}
+	case "in_progress":
+		return nil, fmt.Errorf("a gradual package rollout is in progress, and the app takes no update until it is over — `rollout microsoft rollout finalize --app %s` gives the new packages to everybody, and `rollout microsoft rollout halt --app %s` stops handing them out", appID, appID)
+	default:
+		return nil, fmt.Errorf("the published submission has a gradual package rollout in the state %q, which an update would cut short — look at it in Partner Center first", sub.rollout().Status)
 	}
-	return &microsoftBase{app: app, sub: sub}, nil
+	return base, nil
+}
+
+// haltedPackages compares a halted rollout with the submission before it. It
+// finds the positions of the packages that the rollout brought, and the earlier
+// packages that it left out.
+func (c *MicrosoftClient) haltedPackages(ctx context.Context, appID string, sub microsoftSubmission) (halted []int, replaced []MicrosoftPackage, err error) {
+	fallback := sub.rollout().Fallback
+	var before []MicrosoftPackage
+	if fallback != "" && fallback != "0" {
+		earlier, err := c.getSubmission(ctx, appID, fallback)
+		if err != nil {
+			return nil, nil, fmt.Errorf("read submission %s, which customers get since the last package rollout was halted: %w", fallback, err)
+		}
+		before = earlier.packages()
+	}
+	has := func(list []MicrosoftPackage, pkg MicrosoftPackage) bool {
+		return slices.ContainsFunc(list, func(other MicrosoftPackage) bool {
+			return other.FileName == pkg.FileName && other.Version == pkg.Version && other.Architecture == pkg.Architecture
+		})
+	}
+	after := sub.packages()
+	for _, pkg := range after {
+		if !has(before, pkg) {
+			halted = append(halted, pkg.Position)
+		}
+	}
+	for _, pkg := range before {
+		if !has(after, pkg) {
+			replaced = append(replaced, pkg)
+		}
+	}
+	return halted, replaced, nil
+}
+
+// accepts refuses edits that would do more than they say. A submission created
+// after a halted rollout starts with the packages that were halted, so one that
+// does not deal with the packages would hand them out again, and stop offering
+// the ones they were to replace.
+func (b *microsoftBase) accepts(edits microsoftEdits) error {
+	if edits.Packages == nil && len(b.halted) > 0 {
+		return errors.New("the last package rollout was halted, and the published submission still holds its packages — any update would give them to customers again; first replace them with `rollout microsoft packages upload`, or remove them with `rollout microsoft packages delete`")
+	}
+	if edits.Packages == nil && len(b.replaced) > 0 {
+		return errors.New("the last package rollout was halted, and the published submission lacks packages that customers still get — any update would stop offering them; first add them again with `rollout microsoft packages upload`")
+	}
+	return nil
 }
 
 // --- effects ---
