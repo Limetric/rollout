@@ -288,9 +288,9 @@ func restageForDoubleConfirm(p *PendingMutation) (*PendingMutation, error) {
 }
 
 // applyOutcome is what a platform's applier hands back once a confirmed write
-// has really been executed. EditID names the Play edit that carried it, which
-// is the only handle a user has to correlate a change with the Console's
-// activity log.
+// has really been executed. EditID names the Play edit, or the Microsoft
+// Store submission, that carried it, which is the only handle a user has to
+// correlate a change with the store's own records.
 type applyOutcome struct {
 	EditID  string
 	Detail  string

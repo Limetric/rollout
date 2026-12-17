@@ -595,8 +595,13 @@ func TestMicrosoftOnlySetupServesItsTools(t *testing.T) {
 	warnings := captureWarnings(t)
 
 	names := listTools(t, func(ctx context.Context, server *mcp.Server) error { return registerTools(ctx, server) })
-	if strings.Join(names, ",") != "microsoft_apps" {
-		t.Errorf("tools = %v", names)
+	if len(names) == 0 {
+		t.Error("no tools are served")
+	}
+	for _, name := range names {
+		if !strings.HasPrefix(name, "microsoft_") {
+			t.Errorf("unexpected tool %s", name)
+		}
 	}
 	if !strings.Contains(warnings.String(), "Google Play tools are not being served") {
 		t.Errorf("warnings = %q", warnings)

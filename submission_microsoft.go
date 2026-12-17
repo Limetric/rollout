@@ -1,0 +1,525 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"net/http"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+)
+
+// Partner Center keeps everything about a packaged app — listings, media,
+// properties, prices and packages — in one submission document. An update
+// clones the published submission, changes the clone and commits it.
+//
+// The document is handled as raw JSON rather than through typed structs: an
+// update sends the whole thing back, so a field this code does not know about
+// has to survive the round trip.
+
+type microsoftSubmission map[string]any
+
+const (
+	microsoftPendingCommit = "PendingCommit"
+	microsoftCommitStarted = "CommitStarted"
+	microsoftCommitFailed  = "CommitFailed"
+	microsoftNotAvailable  = "NotAvailable"
+)
+
+var microsoftAppIDPattern = regexp.MustCompile(`^[A-Za-z0-9]+$`)
+
+// resolveMicrosoftAppID validates an app ID, which becomes part of a URL path.
+func resolveMicrosoftAppID(id string) (string, error) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return "", fmt.Errorf("an app ID is required — pass --app with the Store ID that `rollout microsoft apps` shows")
+	}
+	if !microsoftAppIDPattern.MatchString(id) {
+		return "", fmt.Errorf("%q is not a Store ID — it looks like 9NBLGGH4R315; `rollout microsoft apps` lists them", id)
+	}
+	return id, nil
+}
+
+func (c *MicrosoftClient) getApplication(ctx context.Context, appID string) (microsoftApplication, error) {
+	var app microsoftApplication
+	err := c.do(ctx, http.MethodGet, "applications/"+appID, nil, nil, &app)
+	if isMicrosoftNotFound(err) {
+		return app, fmt.Errorf("no packaged (MSIX) app %s in this account — `rollout microsoft apps` lists them; MSI and EXE apps are not supported yet: %w", appID, err)
+	}
+	return app, err
+}
+
+func microsoftSubmissionPath(appID, submissionID string) string {
+	return "applications/" + appID + "/submissions/" + submissionID
+}
+
+// submissionCall sends a request whose response is a whole submission.
+func (c *MicrosoftClient) submissionCall(ctx context.Context, method, path string, body any) (microsoftSubmission, error) {
+	var raw json.RawMessage
+	if err := c.do(ctx, method, path, nil, body, &raw); err != nil {
+		return nil, err
+	}
+	if len(raw) == 0 {
+		return microsoftSubmission{}, nil
+	}
+	sub, err := decodeMicrosoftSubmission(raw)
+	if err != nil {
+		return nil, fmt.Errorf("decode the submission: %w", err)
+	}
+	return sub, nil
+}
+
+func (c *MicrosoftClient) getSubmission(ctx context.Context, appID, submissionID string) (microsoftSubmission, error) {
+	return c.submissionCall(ctx, http.MethodGet, microsoftSubmissionPath(appID, submissionID), nil)
+}
+
+// decodeMicrosoftSubmission keeps numbers as written, so that sending a
+// submission back does not reformat them.
+func decodeMicrosoftSubmission(data []byte) (microsoftSubmission, error) {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	var sub microsoftSubmission
+	err := dec.Decode(&sub)
+	return sub, err
+}
+
+func (s microsoftSubmission) clone() (microsoftSubmission, error) {
+	data, err := json.Marshal(s)
+	if err != nil {
+		return nil, err
+	}
+	return decodeMicrosoftSubmission(data)
+}
+
+func (s microsoftSubmission) text(key string) string { return jsonText(s[key]) }
+
+func jsonText(v any) string { s, _ := v.(string); return s }
+
+func jsonObject(v any) map[string]any { m, _ := v.(map[string]any); return m }
+
+func jsonList(v any) []any { l, _ := v.([]any); return l }
+
+// locales lists the listing keys as the submission spells them.
+func (s microsoftSubmission) locales() []string {
+	return slices.Sorted(maps.Keys(jsonObject(s["listings"])))
+}
+
+// findLocale matches a locale the way the Store does, ignoring case: Partner
+// Center writes en-us where most tools write en-US.
+func (s microsoftSubmission) findLocale(locale string) (string, bool) {
+	for _, key := range s.locales() {
+		if strings.EqualFold(key, strings.TrimSpace(locale)) {
+			return key, true
+		}
+	}
+	return "", false
+}
+
+// requireLocale is findLocale with an error that names the choices.
+func (s microsoftSubmission) requireLocale(locale string) (string, error) {
+	if strings.TrimSpace(locale) == "" {
+		return "", fmt.Errorf("a locale is required — this app has %s", strings.Join(s.locales(), ", "))
+	}
+	key, ok := s.findLocale(locale)
+	if !ok {
+		return "", fmt.Errorf("the published submission has no %s listing — it has %s; `rollout microsoft listing sync --add-locales` can add one", locale, strings.Join(s.locales(), ", "))
+	}
+	return key, nil
+}
+
+func (s microsoftSubmission) baseListing(locale string) map[string]any {
+	return jsonObject(jsonObject(jsonObject(s["listings"])[locale])["baseListing"])
+}
+
+// --- comparison ---
+
+// microsoftSettableKeys are the submission fields an update sends. Everything
+// else in the response is the submission's own identity and state.
+var microsoftSettableKeys = []string{
+	"applicationCategory", "pricing", "visibility", "targetPublishMode", "targetPublishDate",
+	"listings", "hardwarePreferences", "automaticBackupEnabled", "canInstallOnRemovableMedia",
+	"isGameDvrEnabled", "gamingOptions", "hasExternalInAppProducts", "meetAccessibilityGuidelines",
+	"notesForCertification", "applicationPackages", "packageDeliveryOptions", "enterpriseLicensing",
+	"allowMicrosoftDecideAppAvailabilityToFutureDeviceFamilies", "allowTargetFutureDeviceFamilies", "trailers",
+}
+
+// microsoftIgnoredKeys are dropped by name at any depth before comparing two
+// submissions. Partner Center assigns or ignores all of them, so a difference
+// says nothing about what the submission will publish.
+var microsoftIgnoredKeys = map[string]bool{
+	"id": true, "videoFileId": true,
+	"sales": true, "isAdvancedPricingModel": true,
+	"packageRolloutStatus": true, "fallbackSubmissionId": true,
+	"privacyPolicy": true, "supportContact": true, "websiteUrl": true,
+}
+
+// canonical reduces a submission to what it would publish, so that the
+// published one, its clone and the draft read back can be compared.
+func (s microsoftSubmission) canonical() map[string]any {
+	out := map[string]any{}
+	for _, key := range microsoftSettableKeys {
+		value := s[key]
+		if key == "targetPublishDate" {
+			value = nil
+			// The date is a placeholder in every other mode.
+			if s.text("targetPublishMode") == "SpecificDate" {
+				value = s.text(key)
+				if at, err := time.Parse(time.RFC3339, s.text(key)); err == nil {
+					value = at.UTC().Format(time.RFC3339)
+				}
+			}
+		}
+		if v := canonicalJSON(value); v != nil {
+			out[key] = v
+		}
+	}
+	if listings := jsonObject(out["listings"]); listings != nil {
+		lower := make(map[string]any, len(listings))
+		for locale, listing := range listings {
+			lower[strings.ToLower(locale)] = listing
+		}
+		out["listings"] = lower
+	}
+	return out
+}
+
+// canonicalJSON drops ignored and empty values and settles number and newline
+// spelling. It returns nil for a value that is empty.
+func canonicalJSON(v any) any {
+	switch v := v.(type) {
+	case map[string]any:
+		out := map[string]any{}
+		for key, value := range v {
+			if microsoftIgnoredKeys[key] {
+				continue
+			}
+			if key == "images" {
+				value = imagesByType(jsonList(value))
+			}
+			// A file that is merely present needs no mention; one waiting to be
+			// added or removed does.
+			if key == "fileStatus" && (value == "None" || value == "Uploaded") {
+				continue
+			}
+			if value = canonicalJSON(value); value != nil {
+				out[key] = value
+			}
+		}
+		if len(out) == 0 {
+			return nil
+		}
+		return out
+	case []any:
+		out := make([]any, 0, len(v))
+		for _, value := range v {
+			if value = canonicalJSON(value); value != nil {
+				out = append(out, value)
+			}
+		}
+		if len(out) == 0 {
+			return nil
+		}
+		return out
+	case string:
+		if v = strings.ReplaceAll(v, "\r\n", "\n"); v == "" {
+			return nil
+		}
+		return v
+	case json.Number:
+		f, err := v.Float64()
+		if err != nil {
+			return v.String()
+		}
+		return f
+	default:
+		return v
+	}
+}
+
+// imagesByType groups a listing's images the way they are shown: order matters
+// within a type and not between types. Images being deleted are left out.
+func imagesByType(images []any) map[string]any {
+	out := map[string]any{}
+	for _, item := range images {
+		image := jsonObject(item)
+		if image == nil || image["fileStatus"] == "PendingDelete" {
+			continue
+		}
+		kind := jsonText(image["imageType"])
+		out[kind] = append(jsonList(out[kind]), map[string]any{
+			"fileName": image["fileName"], "description": image["description"],
+		})
+	}
+	return out
+}
+
+// digest identifies the publishable content of a submission.
+func (s microsoftSubmission) digest() (string, error) {
+	data, err := json.Marshal(s.canonical())
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+// submissionDifferences names the fields in which two submissions would publish
+// something different, such as listings.en-us.baseListing.description.
+func submissionDifferences(a, b microsoftSubmission) []string {
+	var out []string
+	var walk func(path string, a, b any)
+	walk = func(path string, a, b any) {
+		am, aok := a.(map[string]any)
+		bm, bok := b.(map[string]any)
+		if (aok || a == nil) && (bok || b == nil) && (aok || bok) {
+			keys := map[string]bool{}
+			for key := range am {
+				keys[key] = true
+			}
+			for key := range bm {
+				keys[key] = true
+			}
+			for _, key := range slices.Sorted(maps.Keys(keys)) {
+				walk(strings.TrimPrefix(path+"."+key, "."), am[key], bm[key])
+			}
+			return
+		}
+		// Marshaling sorts map keys, so equal values marshal alike.
+		aj, _ := json.Marshal(a)
+		bj, _ := json.Marshal(b)
+		if !bytes.Equal(aj, bj) {
+			out = append(out, path)
+		}
+	}
+	walk("", a.canonical(), b.canonical())
+	return out
+}
+
+// --- status ---
+
+// microsoftSubmissionStatus is the body of `GET …/status`.
+type microsoftSubmissionStatus struct {
+	Status        string                 `json:"status"`
+	StatusDetails microsoftStatusDetails `json:"statusDetails"`
+}
+
+type microsoftStatusDetails struct {
+	Errors               []MicrosoftStatusNote          `json:"errors"`
+	Warnings             []MicrosoftStatusNote          `json:"warnings"`
+	CertificationReports []MicrosoftCertificationReport `json:"certificationReports"`
+}
+
+// MicrosoftStatusNote is one problem Partner Center found in a submission.
+type MicrosoftStatusNote struct {
+	Code    string `json:"code"`
+	Details string `json:"details"`
+}
+
+// MicrosoftCertificationReport points to the result of a certification run.
+type MicrosoftCertificationReport struct {
+	Date      string `json:"date"`
+	ReportURL string `json:"reportUrl"`
+}
+
+func (c *MicrosoftClient) submissionStatus(ctx context.Context, appID, submissionID string) (microsoftSubmissionStatus, error) {
+	var status microsoftSubmissionStatus
+	err := c.do(ctx, http.MethodGet, microsoftSubmissionPath(appID, submissionID)+"/status", nil, nil, &status)
+	return status, err
+}
+
+// describeStatusNotes renders problems for an error message.
+func describeStatusNotes(notes []MicrosoftStatusNote) string {
+	parts := make([]string, 0, len(notes))
+	for _, note := range notes {
+		parts = append(parts, strings.TrimSpace(note.Code+": "+note.Details))
+	}
+	if len(parts) == 0 {
+		return "Partner Center gave no details"
+	}
+	return strings.Join(parts, "; ")
+}
+
+// microsoftStages sorts Partner Center's statuses into the questions people
+// ask: is it being checked, was it refused, is it live?
+var microsoftStages = map[string]string{
+	"None":                 "draft",
+	microsoftPendingCommit: "draft",
+	"Canceled":             "canceled",
+	microsoftCommitStarted: "pending_certification",
+	"PreProcessing":        "pending_certification",
+	"Certification":        "pending_certification",
+	microsoftCommitFailed:  "rejected",
+	"PreProcessingFailed":  "rejected",
+	"CertificationFailed":  "rejected",
+	"PendingPublication":   "awaiting_publication",
+	"Publishing":           "publishing",
+	"Release":              "publishing",
+	"Published":            "published",
+	"PublishFailed":        "publication_failed",
+	"ReleaseFailed":        "publication_failed",
+}
+
+func microsoftStage(status string) string {
+	if stage, ok := microsoftStages[status]; ok {
+		return stage
+	}
+	return "unknown"
+}
+
+// MicrosoftPendingSubmission is the submission in progress, which reads report
+// next to the published content without opening or changing it.
+type MicrosoftPendingSubmission struct {
+	SubmissionID string `json:"submission_id"`
+	Status       string `json:"status" jsonschema:"the status as Partner Center names it"`
+	Stage        string `json:"stage" jsonschema:"draft, pending_certification, rejected, awaiting_publication, publishing, publication_failed, published, canceled or unknown"`
+}
+
+// MicrosoftAppState says which submission a read describes.
+type MicrosoftAppState struct {
+	AppID                 string                      `json:"app_id"`
+	Name                  string                      `json:"name"`
+	PublishedSubmissionID string                      `json:"published_submission_id,omitempty"`
+	Pending               *MicrosoftPendingSubmission `json:"pending_submission,omitempty"`
+	// Message says why there is nothing to show.
+	Message string `json:"message,omitempty"`
+}
+
+func (s MicrosoftAppState) completeness() string {
+	if s.Message != "" {
+		return s.Message
+	}
+	if s.Pending != nil {
+		return fmt.Sprintf("this is the published version; submission %s is %s and not shown here", s.Pending.SubmissionID, s.Pending.Status)
+	}
+	return ""
+}
+
+// readPublished loads the published submission for a read. The submission is
+// nil, with a message in the state, for an app that was never published.
+func (c *MicrosoftClient) readPublished(ctx context.Context, appID string) (MicrosoftAppState, microsoftSubmission, error) {
+	appID, err := resolveMicrosoftAppID(appID)
+	if err != nil {
+		return MicrosoftAppState{}, nil, err
+	}
+	app, err := c.getApplication(ctx, appID)
+	if err != nil {
+		return MicrosoftAppState{}, nil, err
+	}
+	state := MicrosoftAppState{AppID: appID, Name: app.PrimaryName, PublishedSubmissionID: app.LastPublished.id()}
+	if id := app.Pending.id(); id != "" {
+		status, err := c.submissionStatus(ctx, appID, id)
+		if err != nil {
+			return state, nil, fmt.Errorf("read the status of submission %s: %w", id, err)
+		}
+		state.Pending = &MicrosoftPendingSubmission{SubmissionID: id, Status: status.Status, Stage: microsoftStage(status.Status)}
+	}
+	if state.PublishedSubmissionID == "" {
+		state.Message = "this app has no published version yet"
+		return state, nil, nil
+	}
+	sub, err := c.getSubmission(ctx, appID, state.PublishedSubmissionID)
+	if err != nil {
+		return state, nil, fmt.Errorf("read published submission %s: %w", state.PublishedSubmissionID, err)
+	}
+	return state, sub, nil
+}
+
+// microsoftBase is the published state a write starts from.
+type microsoftBase struct {
+	app microsoftApplication
+	sub microsoftSubmission
+}
+
+// writableBase loads the published submission and refuses an app that cannot
+// take a new one.
+func (c *MicrosoftClient) writableBase(ctx context.Context, appID string) (*microsoftBase, error) {
+	app, err := c.getApplication(ctx, appID)
+	if err != nil {
+		return nil, err
+	}
+	if id := app.Pending.id(); id != "" {
+		status := "in progress"
+		if s, err := c.submissionStatus(ctx, appID, id); err == nil && s.Status != "" {
+			status = "in progress (" + s.Status + ")"
+		}
+		return nil, fmt.Errorf("submission %s is already %s, and an app can have only one — wait for it to finish, or delete it in Partner Center", id, status)
+	}
+	if app.LastPublished.id() == "" {
+		return nil, errors.New("this app has no published version to update — complete its first submission in Partner Center")
+	}
+	sub, err := c.getSubmission(ctx, appID, app.LastPublished.id())
+	if err != nil {
+		return nil, fmt.Errorf("read published submission %s: %w", app.LastPublished.id(), err)
+	}
+	if len(sub.locales()) == 0 {
+		return nil, fmt.Errorf("published submission %s came back without listings — refusing to build an update on it", app.LastPublished.id())
+	}
+	// An update has to send the price along. The API reports the current kind of
+	// Partner Center pricing as "Base", refuses that value in an update, and
+	// makes the app free when it is missing, so there is no safe way through:
+	// https://github.com/microsoft/msstore-cli/issues/195
+	if price := jsonText(jsonObject(sub["pricing"])["priceId"]); price == "" || price == "Base" {
+		return nil, errors.New("the app's price was set with Partner Center's current pricing, which the API can neither read nor keep — any update through it would be refused or change the price, so make this change in Partner Center")
+	}
+	rollout := jsonObject(jsonObject(sub["packageDeliveryOptions"])["packageRollout"])
+	if rollout["packageRolloutStatus"] == "PackageRolloutInProgress" {
+		return nil, errors.New("a gradual package rollout is in progress — finalize or halt it in Partner Center before updating the app")
+	}
+	return &microsoftBase{app: app, sub: sub}, nil
+}
+
+// --- effects ---
+
+// marketCodes returns the markets with their own setting, split into those the
+// app is not sold in and those with their own price.
+func (s microsoftSubmission) marketCodes() (excluded, ownPrice []string) {
+	for market, tier := range jsonObject(jsonObject(s["pricing"])["marketSpecificPricings"]) {
+		switch tier {
+		case microsoftNotAvailable:
+			excluded = append(excluded, market)
+		case "Base":
+		default:
+			ownPrice = append(ownPrice, market)
+		}
+	}
+	sort.Strings(excluded)
+	sort.Strings(ownPrice)
+	return excluded, ownPrice
+}
+
+// describeEffects says who will see a submission, and when.
+func (s microsoftSubmission) describeEffects(now time.Time) string {
+	excluded, ownPrice := s.marketCodes()
+	markets := "every market"
+	if jsonObject(s["pricing"])["priceId"] == microsoftNotAvailable {
+		markets = "no market by default"
+		if len(ownPrice) > 0 {
+			markets = "only " + strings.Join(ownPrice, ", ")
+		}
+	} else if len(excluded) > 0 {
+		markets = "every market except " + strings.Join(excluded, ", ")
+	}
+
+	timing := "goes live as soon as it passes certification"
+	switch mode := s.text("targetPublishMode"); mode {
+	case "Immediate":
+	case "Manual":
+		timing = "waits after certification until you publish it in Partner Center"
+	case "SpecificDate":
+		timing = "goes live at " + s.text("targetPublishDate") + " or after certification, whichever is later"
+		if at, err := time.Parse(time.RFC3339, s.text("targetPublishDate")); err == nil && !at.After(now) {
+			timing = "goes live as soon as it passes certification (its publication date has passed)"
+		}
+	default:
+		timing = fmt.Sprintf("goes live according to publish mode %q", mode)
+	}
+	return fmt.Sprintf("Markets: %s\nVisibility: %s\nPublication: %s", markets, s.text("visibility"), timing)
+}

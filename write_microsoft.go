@@ -1,0 +1,336 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+)
+
+// How a confirmed Microsoft Store write is applied: clone the published
+// submission, edit the clone, upload new files, read it all back, commit once.
+// Any failure before the commit deletes the clone, and only the clone.
+
+// dispatchMicrosoftSubmission is the route for packaged-app submissions.
+const dispatchMicrosoftSubmission = "submission"
+
+// microsoftPayload is the staged intent: the edits, and the published state the
+// preview described. It holds no draft, because none exists yet.
+type microsoftPayload struct {
+	// TenantID and ClientID bind the write to the account it was previewed on.
+	TenantID string `json:"tenant_id"`
+	ClientID string `json:"client_id"`
+	AppID    string `json:"app_id"`
+	// BaseID and BaseDigest identify the published submission and its content.
+	BaseID     string         `json:"base_submission_id"`
+	BaseDigest string         `json:"base_digest"`
+	Edits      microsoftEdits `json:"edits"`
+}
+
+// previewMicrosoftWrite stages edits, or reports that there is nothing to do.
+func (c *MicrosoftClient) previewMicrosoftWrite(tool, appID, heading string, base *microsoftBase, edits microsoftEdits, warnings []string, scopedDelete bool) (WriteResult, error) {
+	after, err := base.sub.clone()
+	if err != nil {
+		return WriteResult{}, err
+	}
+	if err := edits.apply(after); err != nil {
+		return WriteResult{}, toolError(tool, err)
+	}
+	if len(submissionDifferences(base.sub, after)) == 0 {
+		return WriteResult{Detail: "the published version already matches — nothing to do"}, nil
+	}
+	digest, err := base.sub.digest()
+	if err != nil {
+		return WriteResult{}, err
+	}
+	payload, err := json.Marshal(microsoftPayload{
+		TenantID: c.cfg.TenantID, ClientID: c.cfg.ClientID, AppID: appID,
+		BaseID: base.app.LastPublished.id(), BaseDigest: digest, Edits: edits,
+	})
+	if err != nil {
+		return WriteResult{}, fmt.Errorf("encode the staged %s payload: %w", tool, err)
+	}
+
+	var summary strings.Builder
+	fmt.Fprintf(&summary, "%s of %s:", heading, base.app.PrimaryName)
+	for _, line := range edits.describeEdits(base.sub, after) {
+		fmt.Fprintf(&summary, "\n  %s", line)
+	}
+	for _, warning := range warnings {
+		fmt.Fprintf(&summary, "\n  warning: %s", warning)
+	}
+	summary.WriteString("\n" + after.describeEffects(time.Now()))
+
+	p, err := stageWrite(pendingWrite{
+		Platform: microsoftPlatformName, Tool: tool, PackageName: appID,
+		Summary: summary.String(), Dispatch: dispatchMicrosoftSubmission, Payload: payload,
+		ApplyNote:    "Confirming creates a new submission from the published one, makes these changes, and sends it to certification. Everything else stays as published.",
+		ScopedDelete: scopedDelete,
+		// Taking away a lot of media needs two confirmations whichever command
+		// does it: the Store may hold the only copy.
+		RequiresDouble: edits.dropsMedia(base.sub),
+	})
+	if err != nil {
+		return WriteResult{}, err
+	}
+	return previewResult(p), nil
+}
+
+func (c *MicrosoftClient) platformName() string { return microsoftPlatformName }
+
+// applyMutation applies a confirmed write.
+func (c *MicrosoftClient) applyMutation(ctx context.Context, p *PendingMutation) (*applyOutcome, error) {
+	if p.Dispatch != dispatchMicrosoftSubmission {
+		return nil, fmt.Errorf("unknown Microsoft Store operation %q — it was staged by another version of rollout; run the command again", p.Dispatch)
+	}
+	var payload microsoftPayload
+	if err := json.Unmarshal(p.Payload, &payload); err != nil {
+		return nil, fmt.Errorf("decode the staged write: %w", err)
+	}
+	return c.applySubmission(ctx, payload)
+}
+
+func (c *MicrosoftClient) applySubmission(ctx context.Context, payload microsoftPayload) (*applyOutcome, error) {
+	const stale = " — nothing was changed; run the command again for a fresh preview"
+	if !strings.EqualFold(payload.TenantID, c.cfg.TenantID) || !strings.EqualFold(payload.ClientID, c.cfg.ClientID) {
+		return nil, errors.New("this was previewed with a different Partner Center sign-in" + stale)
+	}
+	base, err := c.writableBase(ctx, payload.AppID)
+	if err != nil {
+		return nil, err
+	}
+	digest, err := base.sub.digest()
+	if err != nil {
+		return nil, err
+	}
+	if base.app.LastPublished.id() != payload.BaseID || digest != payload.BaseDigest {
+		return nil, errors.New("the published version changed since the preview" + stale)
+	}
+
+	// Files are packed first: a missing or changed one is the likeliest
+	// failure, and at this point there is no draft to clean up.
+	var archive string
+	if files := payload.Edits.files(); len(files) > 0 {
+		if archive, err = packMicrosoftFiles(files); err != nil {
+			return nil, err
+		}
+		defer os.Remove(archive)
+	}
+
+	draft, err := c.createSubmission(ctx, payload.AppID)
+	if err != nil {
+		return nil, err
+	}
+	draftID := draft.text("id")
+	outcome := &applyOutcome{EditID: draftID}
+
+	if err := c.prepareDraft(ctx, payload, base.sub, draft, archive); err != nil {
+		return outcome, c.discardDraft(ctx, payload.AppID, draftID, err)
+	}
+	committed, err := c.commitSubmission(ctx, payload.AppID, draftID)
+	switch {
+	case err != nil && committed:
+		return outcome, fmt.Errorf("%w — do not repeat the change until `rollout microsoft submission status --app %s` shows what became of submission %s", err, payload.AppID, draftID)
+	case err != nil:
+		return outcome, c.discardDraft(ctx, payload.AppID, draftID, err)
+	}
+	status := c.awaitProcessing(ctx, payload.AppID, draftID)
+	if status.Status == microsoftCommitFailed {
+		return outcome, c.discardDraft(ctx, payload.AppID, draftID,
+			fmt.Errorf("the submission was refused: %s", describeStatusNotes(status.StatusDetails.Errors)))
+	}
+	followUp := fmt.Sprintf("follow it with `rollout microsoft submission status --app %s`", payload.AppID)
+	switch microsoftStage(status.Status) {
+	case "rejected", "publication_failed", "canceled":
+		return outcome, fmt.Errorf("submission %s was sent but ended as %s: %s — %s", draftID, status.Status, describeStatusNotes(status.StatusDetails.Errors), followUp)
+	case "draft", "unknown":
+		outcome.Detail = fmt.Sprintf("Submission %s was committed and Partner Center is still checking it — %s.", draftID, followUp)
+	default:
+		outcome.Detail = fmt.Sprintf("Submission %s was sent to Partner Center, which reports %s — %s.", draftID, status.Status, followUp)
+	}
+	return outcome, nil
+}
+
+// createSubmission clones the published submission into a new draft.
+func (c *MicrosoftClient) createSubmission(ctx context.Context, appID string) (microsoftSubmission, error) {
+	draft, err := c.submissionCall(ctx, http.MethodPost, "applications/"+appID+"/submissions", nil)
+	if err != nil {
+		if ambiguousMicrosoftError(err) {
+			// The draft may exist, but nothing proves that one found now is
+			// this call's, so it is not touched.
+			return nil, fmt.Errorf("create a submission: %w — the request may still have worked; if `rollout microsoft submission status --app %s` shows a draft you did not start, delete it in Partner Center", err, appID)
+		}
+		return nil, fmt.Errorf("create a submission: %w", err)
+	}
+	if draft.text("id") == "" {
+		return nil, fmt.Errorf("a submission was created but the answer does not say which — look for a draft in Partner Center and delete it before trying again")
+	}
+	return draft, nil
+}
+
+// prepareDraft takes a fresh clone to the point where it can be committed.
+func (c *MicrosoftClient) prepareDraft(ctx context.Context, payload microsoftPayload, base, draft microsoftSubmission, archive string) error {
+	if diff := submissionDifferences(base, draft); len(diff) > 0 {
+		return fmt.Errorf("the new submission is not a copy of the published one; it differs in %s", listSome(diff))
+	}
+	if err := payload.Edits.apply(draft); err != nil {
+		return err
+	}
+	body := microsoftSubmission{}
+	for _, key := range microsoftSettableKeys {
+		if value, ok := draft[key]; ok {
+			body[key] = value
+		}
+	}
+	path := microsoftSubmissionPath(payload.AppID, draft.text("id"))
+	if _, err := c.submissionCall(ctx, http.MethodPut, path, body); err != nil {
+		return fmt.Errorf("update the submission: %w", err)
+	}
+	if archive != "" {
+		if err := c.uploadArchive(ctx, draft.text("fileUploadUrl"), archive); err != nil {
+			return err
+		}
+	}
+	// Committing is final, so what will be committed is read back in full
+	// rather than assumed from the update's success.
+	saved, err := c.submissionCall(ctx, http.MethodGet, path, nil)
+	if err != nil {
+		return fmt.Errorf("read the submission back: %w", err)
+	}
+	if status := saved.text("status"); status != microsoftPendingCommit {
+		return fmt.Errorf("the submission is %s instead of a draft", status)
+	}
+	if diff := submissionDifferences(body, saved); len(diff) > 0 {
+		return fmt.Errorf("the submission was not saved as sent; it differs in %s", listSome(diff))
+	}
+	return nil
+}
+
+func listSome(items []string) string {
+	const most = 5
+	if len(items) > most {
+		return fmt.Sprintf("%s and %d more", strings.Join(items[:most], ", "), len(items)-most)
+	}
+	return strings.Join(items, ", ")
+}
+
+// discardDraft deletes a submission this process created, after cause. It runs
+// even when the caller's context is what ended the write. A submission that is
+// not a draft anymore is left alone: someone sent it off in Partner Center.
+func (c *MicrosoftClient) discardDraft(ctx context.Context, appID, submissionID string, cause error) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	status, err := c.submissionStatus(ctx, appID, submissionID)
+	if err == nil && status.Status != microsoftPendingCommit && status.Status != microsoftCommitFailed {
+		return fmt.Errorf("%w — submission %s is now %s, so it was left alone; check it in Partner Center", cause, submissionID, status.Status)
+	}
+	if err == nil {
+		err = c.do(ctx, http.MethodDelete, microsoftSubmissionPath(appID, submissionID), nil, nil, nil)
+	}
+	if err == nil || isMicrosoftNotFound(err) {
+		return fmt.Errorf("%w — nothing was published, and the draft was deleted", cause)
+	}
+	return fmt.Errorf("%w — nothing was published, but draft %s could not be deleted (%v); delete it in Partner Center before trying again", cause, submissionID, err)
+}
+
+// ambiguousMicrosoftError reports whether a failed write may have taken effect
+// anyway. A refusal did not, and neither did a request that was never sent for
+// want of a token.
+func ambiguousMicrosoftError(err error) bool {
+	var authErr *microsoftAuthError
+	if errors.As(err, &authErr) {
+		return false
+	}
+	var apiErr *microsoftAPIError
+	if errors.As(err, &apiErr) {
+		return !apiErr.isClientError() || apiErr.Status == http.StatusRequestTimeout
+	}
+	return true
+}
+
+// Polling intervals, replaced in tests.
+var (
+	microsoftPollInterval = 3 * time.Second
+	microsoftPollAttempts = 10
+)
+
+// commitSubmission commits a draft once. When the answer gets lost, the
+// submission's own status settles whether the commit happened, and only a draft
+// that is demonstrably still one is committed again.
+//
+// committed is true when the commit happened or may have. Together with an
+// error it means the latter, and the draft has to be left alone.
+func (c *MicrosoftClient) commitSubmission(ctx context.Context, appID, submissionID string) (committed bool, err error) {
+	for attempt := 1; ; attempt++ {
+		err = c.do(ctx, http.MethodPost, microsoftSubmissionPath(appID, submissionID)+"/commit", nil, nil, nil)
+		if err == nil {
+			return true, nil
+		}
+		if attempt == 1 && !ambiguousMicrosoftError(err) {
+			return false, fmt.Errorf("commit the submission: %w", err)
+		}
+		// Finding out must not depend on a context that may be what cut the
+		// commit short.
+		status, known := c.settledStatus(context.WithoutCancel(ctx), appID, submissionID)
+		switch {
+		case known && status != microsoftPendingCommit:
+			return true, nil
+		case !known || attempt == 2 || ctx.Err() != nil:
+			return true, fmt.Errorf("the answer to the commit was lost, so whether submission %s was sent to certification is unknown: %w", submissionID, err)
+		}
+	}
+}
+
+// settledStatus watches a submission for a while, returning early once it is no
+// longer a draft. known is false when its status could not be read at the end.
+func (c *MicrosoftClient) settledStatus(ctx context.Context, appID, submissionID string) (status string, known bool) {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	for range microsoftPollAttempts {
+		if !sleepFor(ctx, microsoftPollInterval) {
+			return "", false
+		}
+		s, err := c.submissionStatus(ctx, appID, submissionID)
+		status, known = s.Status, err == nil && s.Status != ""
+		if known && status != microsoftPendingCommit {
+			return status, true
+		}
+	}
+	return status, known
+}
+
+// awaitProcessing watches a committed submission until Partner Center has
+// accepted or refused its content, and returns the last status it saw. That
+// check can take longer than a caller wants to wait, so running out of time is
+// not a failure.
+func (c *MicrosoftClient) awaitProcessing(ctx context.Context, appID, submissionID string) microsoftSubmissionStatus {
+	last := microsoftSubmissionStatus{Status: microsoftCommitStarted}
+	for range microsoftPollAttempts {
+		if !sleepFor(ctx, microsoftPollInterval) {
+			break
+		}
+		status, err := c.submissionStatus(ctx, appID, submissionID)
+		if err != nil || status.Status == "" {
+			break
+		}
+		last = status
+		if status.Status != microsoftPendingCommit && status.Status != microsoftCommitStarted {
+			break
+		}
+	}
+	return last
+}
+
+// sleepFor waits, and reports false when the context ended first.
+func sleepFor(ctx context.Context, d time.Duration) bool {
+	select {
+	case <-time.After(d):
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}

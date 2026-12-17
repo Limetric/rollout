@@ -176,6 +176,20 @@ developer account id (`--developer-id`, `PLAY_DEVELOPER_ID`, or
 | CLI | MCP |
 | --- | --- |
 | `rollout microsoft apps` | `microsoft_apps` |
+| `rollout microsoft listing` | `microsoft_listing` |
+| `rollout microsoft listing set` | `microsoft_update_listing` |
+| `rollout microsoft listing sync` | `microsoft_sync_listing` |
+| `rollout microsoft images` | `microsoft_images` |
+| `rollout microsoft images upload` | `microsoft_upload_images` |
+| `rollout microsoft images reorder` | `microsoft_reorder_images` |
+| `rollout microsoft images delete` | `microsoft_delete_images` |
+| `rollout microsoft trailers` | `microsoft_trailers` |
+| `rollout microsoft trailers upload` | `microsoft_upload_trailer` |
+| `rollout microsoft trailers reorder` | `microsoft_reorder_trailers` |
+| `rollout microsoft trailers delete` | `microsoft_delete_trailers` |
+| `rollout microsoft details` | `microsoft_details` |
+| `rollout microsoft details set` | `microsoft_update_details` |
+| `rollout microsoft submission status` | `microsoft_submission_status` |
 
 ## Confirming a write from either front-end
 

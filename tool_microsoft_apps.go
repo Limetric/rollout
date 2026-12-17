@@ -24,6 +24,8 @@ type microsoftApplication struct {
 	PackageIdentityName string                  `json:"packageIdentityName"`
 	LastPublished       *microsoftSubmissionRef `json:"lastPublishedApplicationSubmission"`
 	Pending             *microsoftSubmissionRef `json:"pendingApplicationSubmission"`
+	// AdvancedListing is whether the app may have trailers and gaming options.
+	AdvancedListing bool `json:"hasAdvancedListingPermission"`
 }
 
 type microsoftSubmissionRef struct {
