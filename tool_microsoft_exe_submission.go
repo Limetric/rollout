@@ -108,6 +108,7 @@ func runExeSubmit(ctx context.Context, c *MicrosoftClient, args ExeSubmitArgs) (
 		Dispatch: dispatchExeSubmit, Payload: payload,
 		ApplyNote: "Confirming sends everything above to certification, and the app goes live with it once it passes. " +
 			"The API cannot show what is published now, so compare the draft yourself: it also holds whatever was changed in Partner Center. " +
+			"The API submits whatever the draft holds at that moment: rollout checks it right before, but nobody should edit the app in Partner Center while you confirm. " +
 			"A submission cannot be withdrawn through the API.",
 		RequiresDouble: true,
 	})

@@ -11,6 +11,7 @@ import (
 	"maps"
 	"net/http"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -251,20 +252,96 @@ type exeWrite struct {
 	// after is what the draft should hold in the end. Uploading fills in the
 	// IDs of new images.
 	after microsoftSubmission
-	// uploaded holds the hash of each new image, by its ID.
-	uploaded map[string]string
-	// undo holds what takes each finished step back.
-	undo []func(context.Context) error
+	// uploaded holds the file of each new image, by its ID.
+	uploaded map[string]*microsoftFile
+	// done holds the finished steps.
+	done []exeStep
 }
 
-// step runs one change and remembers how to take it back, unless it
+// exeStep is one change to the draft. Somebody can edit the same draft in
+// Partner Center at any time and the API has no way to lock it, so a step is
+// made only while its part of the draft is as it was previewed, and taken back
+// only while that part is as the step left it.
+type exeStep struct {
+	// part names what the step changes, and locale the listing it is in.
+	part, locale string
+	// before and after tell whether the part of a draft is what it was before
+	// this write, and what the step makes of it.
+	before, after func(context.Context, *exeDraft) bool
+	do, undo      func(context.Context) error
+}
+
+// step makes one change and remembers how to take it back, unless it
 // demonstrably never happened.
-func (w *exeWrite) step(ctx context.Context, do, undo func(context.Context) error) error {
-	err := do(ctx)
+func (w *exeWrite) step(ctx context.Context, s exeStep) error {
+	now, err := w.client.readExeDraft(ctx, w.appID)
+	if err != nil {
+		return err
+	}
+	if !s.before(ctx, now) {
+		return fmt.Errorf("somebody else changed the %s in the meantime", s.part)
+	}
+	for id, asset := range now.assets {
+		if _, known := w.before.assets[id]; known {
+			w.before.assets[id] = asset // its signed address is newer
+		}
+	}
+	err = s.do(ctx)
 	if err == nil || ambiguousMicrosoftError(err) {
-		w.undo = append(w.undo, undo)
+		w.done = append(w.done, s)
 	}
 	return err
+}
+
+// samePart compares a part of two drafts, whatever the capitals of its keys.
+func samePart(a, b any) bool {
+	return reflect.DeepEqual(foldKeys(canonicalJSON(a)), foldKeys(canonicalJSON(b)))
+}
+
+func foldKeys(v any) any {
+	switch v := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for key, value := range v {
+			out[strings.ToLower(key)] = foldKeys(value)
+		}
+		return out
+	case []any:
+		out := make([]any, len(v))
+		for i, value := range v {
+			out[i] = foldKeys(value)
+		}
+		return out
+	}
+	return v
+}
+
+// textPart is what saving a listing's text changes: the edited fields, or all
+// of the text when the listing is added.
+func textPart(content microsoftSubmission, locale string, edit *microsoftListingEdit) any {
+	base := content.baseListing(locale)
+	if base == nil {
+		return nil
+	}
+	out := map[string]any{"exists": true}
+	for key, value := range base {
+		if _, edited := edit.Fields[key]; edited || edit.Add && key != "images" {
+			out[key] = value
+		}
+	}
+	return out
+}
+
+// sameImages tells whether a locale has the wanted images in the wanted order.
+func (w *exeWrite) sameImages(ctx context.Context, want microsoftSubmission, now *exeDraft, locale string) bool {
+	want, err := want.clone()
+	if err != nil || len(w.alignImages(ctx, want, now, locale)) > 0 {
+		return false
+	}
+	images := func(content microsoftSubmission) any {
+		return map[string]any{"images": content.baseListing(locale)["images"]}
+	}
+	return samePart(images(want), images(now.content))
 }
 
 // run makes every change, then compares the draft with what was asked for.
@@ -285,7 +362,18 @@ func (w *exeWrite) run(ctx context.Context) (exeStatus, []string, error) {
 		for path, value := range changes {
 			previous[path] = orEmpty(w.before.content[path], value)
 		}
-		err = w.step(ctx, w.patch(w.before.patch(changes)), w.patch(w.before.patch(previous)))
+		// A nested object is sent whole, so all of it is part of the step.
+		is := func(want map[string]any) func(context.Context, *exeDraft) bool {
+			return func(_ context.Context, now *exeDraft) bool {
+				current := map[string]any{}
+				for path := range changes {
+					current[path] = now.content[path]
+				}
+				return samePart(now.patch(current), want)
+			}
+		}
+		body, undo := w.before.patch(changes), w.before.patch(previous)
+		err = w.step(ctx, exeStep{part: "properties", before: is(undo), after: is(body), do: w.patch(body), undo: w.patch(undo)})
 		if err != nil {
 			return status, nil, fmt.Errorf("save the properties: %w", err)
 		}
@@ -297,9 +385,9 @@ func (w *exeWrite) run(ctx context.Context) (exeStatus, []string, error) {
 	if err != nil {
 		return status, nil, fmt.Errorf("read the draft back: %w", err)
 	}
-	unverified := w.alignImages(ctx, w.after, saved)
+	unverified := w.alignImages(ctx, w.after, saved, slices.Sorted(maps.Keys(w.edits.Listings))...)
 	if diff := saved.differences(w.after, w.before); len(diff) > 0 {
-		return status, nil, fmt.Errorf("the draft was not saved as sent; it differs in %s", listSome(diff))
+		return status, nil, fmt.Errorf("the draft was not saved as sent, or somebody else changed it in the meantime; it differs in %s", listSome(diff))
 	}
 	return status, unverified, nil
 }
@@ -366,29 +454,47 @@ func (w *exeWrite) saveListing(ctx context.Context, locale string) error {
 			}
 			undo = map[string]any{"listings": spell(previous)}
 		}
-		if err := w.step(ctx, w.patch(body), w.patch(undo)); err != nil {
+		err := w.step(ctx, exeStep{
+			part: locale + " listing text", locale: locale,
+			before: func(_ context.Context, now *exeDraft) bool {
+				return samePart(textPart(now.content, locale, edit), textPart(w.before.content, locale, edit))
+			},
+			after: func(_ context.Context, now *exeDraft) bool {
+				return samePart(textPart(now.content, locale, edit), textPart(w.after, locale, edit))
+			},
+			do: w.patch(body), undo: w.patch(undo),
+		})
+		if err != nil {
 			return fmt.Errorf("save the listing text: %w", err)
 		}
 	}
 	if len(edit.Images) == 0 {
 		return nil
 	}
-	if len(w.undo) > 0 {
+	if len(w.done) > 0 {
 		// The API takes no change while it is still processing the last one.
 		if _, err := w.settle(ctx, edit.Add); err != nil {
 			return err
 		}
 	}
-	set, err := w.uploadNew(ctx, locale, edit)
+	uploaded, err := w.uploadNew(ctx, locale, edit)
 	if err != nil {
 		return err
 	}
 	// A listing that was added is taken back as a whole.
 	undo := func(context.Context) error { return nil }
 	if !edit.Add {
-		undo = w.commitImages(locale, w.imageSet(w.before.content, locale, nil))
+		undo = w.commitImages(locale, w.before.content, nil)
 	}
-	if err := w.step(ctx, w.commitImages(locale, set), undo); err != nil {
+	err = w.step(ctx, exeStep{
+		part: locale + " images", locale: locale,
+		before: func(ctx context.Context, now *exeDraft) bool {
+			return w.sameImages(ctx, w.before.content, now, locale)
+		},
+		after: func(ctx context.Context, now *exeDraft) bool { return w.sameImages(ctx, w.after, now, locale) },
+		do:    w.commitImages(locale, w.after, uploaded), undo: undo,
+	})
+	if err != nil {
 		return fmt.Errorf("save the images: %w", err)
 	}
 	return nil
@@ -424,8 +530,9 @@ func (w *exeWrite) imageSet(content microsoftSubmission, locale string, uploaded
 	return set
 }
 
-func (w *exeWrite) commitImages(locale string, set exeAssetSet) func(context.Context) error {
+func (w *exeWrite) commitImages(locale string, content microsoftSubmission, uploaded map[string]string) func(context.Context) error {
 	return func(ctx context.Context) error {
+		set := w.imageSet(content, locale, uploaded)
 		_, err := w.client.exeCall(ctx, http.MethodPut, w.appID, "/listings/assets/commit", map[string]any{"listingAssets": set}, nil)
 		return err
 	}
@@ -440,9 +547,9 @@ type exeUploadSlot struct {
 	Headers   map[string]any `json:"httpHeaders"`
 }
 
-// uploadNew uploads a locale's new images and returns its complete new set. It
+// uploadNew uploads a locale's new images and returns their addresses by ID. It
 // changes nothing in the draft: images count once the set is committed.
-func (w *exeWrite) uploadNew(ctx context.Context, locale string, edit *microsoftListingEdit) (exeAssetSet, error) {
+func (w *exeWrite) uploadNew(ctx context.Context, locale string, edit *microsoftListingEdit) (map[string]string, error) {
 	files := map[string]*microsoftFile{}
 	for _, items := range edit.Images {
 		for _, item := range items {
@@ -461,7 +568,7 @@ func (w *exeWrite) uploadNew(ctx context.Context, locale string, edit *microsoft
 		}
 	}
 	if len(fresh) == 0 {
-		return w.imageSet(w.after, locale, nil), nil
+		return nil, nil
 	}
 	var created struct {
 		ListingAssets struct {
@@ -471,30 +578,29 @@ func (w *exeWrite) uploadNew(ctx context.Context, locale string, edit *microsoft
 	}
 	body := map[string]any{"language": locale, "createAssetRequest": counts}
 	if _, err := w.client.exeCall(ctx, http.MethodPost, w.appID, "/listings/assets/create", body, &created); err != nil {
-		return exeAssetSet{}, fmt.Errorf("prepare the image upload: %w", err)
+		return nil, fmt.Errorf("prepare the image upload: %w", err)
 	}
 	slots := map[string][]exeUploadSlot{"Logo": created.ListingAssets.StoreLogos, "Screenshot": created.ListingAssets.Screenshots}
 	uploaded := map[string]string{}
 	for _, image := range fresh {
 		file, kind := files[jsonText(image["fileName"])], exeUploadType(image)
 		if len(slots[kind]) == 0 || slots[kind][0].ID == "" {
-			return exeAssetSet{}, fmt.Errorf("prepare the image upload: Partner Center returned too few places for a %s", kind)
+			return nil, fmt.Errorf("prepare the image upload: Partner Center returned too few places for a %s", kind)
 		}
 		slot := slots[kind][0]
 		slots[kind] = slots[kind][1:]
 		address, err := w.client.uploadAsset(ctx, slot, file)
 		if err != nil {
-			return exeAssetSet{}, fmt.Errorf("%s %q: %w", jsonText(image["imageType"]), file.Path, err)
+			return nil, fmt.Errorf("%s %q: %w", jsonText(image["imageType"]), file.Path, err)
 		}
 		uploaded[slot.ID] = address
 		image["fileName"], image["fileStatus"] = slot.ID, "Uploaded"
-		image["width"], image["height"] = file.Width, file.Height
 		if w.uploaded == nil {
-			w.uploaded = map[string]string{}
+			w.uploaded = map[string]*microsoftFile{}
 		}
-		w.uploaded[slot.ID] = file.SHA256
+		w.uploaded[slot.ID] = file
 	}
-	return w.imageSet(w.after, locale, uploaded), nil
+	return uploaded, nil
 }
 
 func exeUploadType(image map[string]any) string {
@@ -546,9 +652,9 @@ func (c *MicrosoftClient) uploadAsset(ctx context.Context, slot exeUploadSlot, f
 // matches an unfamiliar one in the same place, unless its size or content is
 // different. It returns the images whose content could not be read, which are
 // accepted but have to be reported.
-func (w *exeWrite) alignImages(ctx context.Context, want microsoftSubmission, got *exeDraft) []string {
+func (w *exeWrite) alignImages(ctx context.Context, want microsoftSubmission, got *exeDraft, locales ...string) []string {
 	var unverified []string
-	for _, locale := range slices.Sorted(maps.Keys(w.edits.Listings)) {
+	for _, locale := range locales {
 		present := map[string]bool{}
 		byKind := map[string][]MicrosoftImage{}
 		for _, image := range got.content.listingImages(locale) {
@@ -572,14 +678,17 @@ func (w *exeWrite) alignImages(ctx context.Context, want microsoftSubmission, go
 				continue
 			}
 			size := w.before.assets[id].Size
-			if width, ok := image["width"].(int); ok {
-				size.Width, size.Height = width, image["height"].(int)
+			file := w.uploaded[id]
+			if file != nil {
+				size.Width, size.Height = file.Width, file.Height
 			}
 			if size != got.assets[candidate].Size {
 				continue
 			}
-			hash := w.uploaded[id]
-			if hash == "" {
+			hash := ""
+			if file != nil {
+				hash = file.SHA256
+			} else {
 				hash = w.client.hashAsset(ctx, w.before.assets[id].URL)
 			}
 			switch found := w.client.hashAsset(ctx, got.assets[candidate].URL); {
@@ -595,19 +704,32 @@ func (w *exeWrite) alignImages(ctx context.Context, want microsoftSubmission, go
 }
 
 // takeBack undoes the finished steps after cause, newest first, and reports
-// whether the draft is what it was. It runs even when the caller's context is
-// what ended the write.
+// whether the draft is what it was. A part that no longer holds what the step
+// saved is left alone, since somebody else may have edited it. It runs even
+// when the caller's context is what ended the write.
 func (w *exeWrite) takeBack(ctx context.Context, cause error) error {
-	if len(w.undo) == 0 {
+	if len(w.done) == 0 {
 		return fmt.Errorf("%w — the draft was not changed", cause)
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
 	defer cancel()
 	var failed error
-	for _, undo := range slices.Backward(w.undo) {
+	left := map[string]bool{}
+	for _, s := range slices.Backward(w.done) {
 		// The API takes no change while it is still processing the last one.
 		_, _ = w.client.awaitExeReady(ctx, w.appID)
-		if err := undo(ctx); err != nil && failed == nil {
+		now, err := w.client.readExeDraft(ctx, w.appID)
+		switch {
+		case err != nil:
+		case s.locale != "" && left[s.locale]:
+			continue
+		case !s.after(ctx, now) && !s.before(ctx, now):
+			left[s.locale] = true
+			err = fmt.Errorf("%s: no longer what was saved, so left alone in case somebody else changed it", s.part)
+		default:
+			err = s.undo(ctx)
+		}
+		if err != nil && failed == nil {
 			failed = err
 		}
 	}
@@ -617,7 +739,7 @@ func (w *exeWrite) takeBack(ctx context.Context, cause error) error {
 	if err != nil {
 		return fmt.Errorf("%w — whether the draft was put back is unknown (%v); %s", cause, err, check)
 	}
-	unverified := w.alignImages(ctx, w.before.content, now)
+	unverified := w.alignImages(ctx, w.before.content, now, slices.Sorted(maps.Keys(w.edits.Listings))...)
 	if diff := now.differences(w.before.content, w.before); len(diff) > 0 {
 		reason := ""
 		if failed != nil {
@@ -637,21 +759,26 @@ func (w *exeWrite) takeBack(ctx context.Context, cause error) error {
 type exeSubmission struct {
 	draft    *exeDraft
 	packages []exePackage
+	// status is from the same moment as the rest.
+	status exeStatus
 }
 
 func (c *MicrosoftClient) readExeSubmission(ctx context.Context, appID string) (*exeSubmission, error) {
 	if err := c.requireExeReady(ctx, appID); err != nil {
 		return nil, err
 	}
-	draft, err := c.readExeDraft(ctx, appID)
+	var out exeSubmission
+	unknown := map[string]string{}
+	err := allAtOnce(
+		func() (err error) { out.draft, err = c.readExeDraft(ctx, appID); return err },
+		func() (err error) { out.packages, err = c.exePackages(ctx, appID, unknown); return err },
+		func() (err error) { out.status, err = c.exeStatus(ctx, appID); return err },
+	)
 	if err != nil {
 		return nil, err
 	}
-	packages, err := c.exePackages(ctx, appID, draft.unknown)
-	if err != nil {
-		return nil, err
-	}
-	return &exeSubmission{draft: draft, packages: packages}, nil
+	maps.Copy(out.draft.unknown, unknown)
+	return &out, nil
 }
 
 func (s *exeSubmission) digest() (string, error) {
@@ -704,7 +831,11 @@ func (s *exeSubmission) describe() []string {
 	}
 	out = append(out, "pricing: "+orNone(content.text("availability/pricing")), "free_trial: "+orNone(content.text("availability/freeTrial")))
 	for _, pkg := range s.packages {
-		out = append(out, fmt.Sprintf("package %s %s for %s: %s", pkg.Type, strings.Join(pkg.Architectures, "/"), strings.Join(pkg.Languages, ", "), withoutQuery(pkg.URL)))
+		out = append(out, fmt.Sprintf("package %s %s for %s: %s", pkg.Type, strings.Join(pkg.Architectures, "/"), strings.Join(pkg.Languages, ", "), withoutQuery(pkg.URL)),
+			fmt.Sprintf("  silent without arguments: %t; installer arguments: %s", pkg.Silent, orNone(withoutSignatures(pkg.Parameters))))
+		if pkg.ErrorsURL != "" {
+			out = append(out, "  error codes explained at: "+withoutQuery(pkg.ErrorsURL))
+		}
 	}
 	if len(s.packages) == 0 {
 		out = append(out, "packages: none")
@@ -730,6 +861,8 @@ func (c *MicrosoftClient) applyExeSubmit(ctx context.Context, payload exePayload
 	if err := c.checkExeAccount(payload); err != nil {
 		return nil, err
 	}
+	// The API cannot be told which draft is meant. So everything is read at
+	// once, and the submission is the very next request.
 	submission, err := c.readExeSubmission(ctx, payload.AppID)
 	if err != nil {
 		return nil, err
@@ -741,10 +874,7 @@ func (c *MicrosoftClient) applyExeSubmit(ctx context.Context, payload exePayload
 	if digest != payload.Digest {
 		return nil, errors.New("the draft changed since the preview" + exeStale)
 	}
-	earlier, err := c.exeStatus(ctx, payload.AppID)
-	if err != nil {
-		return nil, err
-	}
+	earlier := submission.status
 	if earlier.active {
 		return nil, fmt.Errorf("submission %s was started in the meantime — nothing was submitted", earlier.SubmissionID)
 	}

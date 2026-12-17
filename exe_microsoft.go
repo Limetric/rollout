@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // MSI and EXE apps have an API of their own. It shows and changes one shared
@@ -446,6 +447,24 @@ func lookupFold(m map[string]any, key string) (spelled string, value any) {
 	return key, nil
 }
 
+// allAtOnce runs reads together and returns the first error in their order. The
+// draft is shared with Partner Center and cannot be locked, so the less time
+// passes between the requests for its parts, the better they fit together.
+func allAtOnce(reads ...func() error) error {
+	failed := make([]error, len(reads))
+	var group sync.WaitGroup
+	for i, read := range reads {
+		group.Go(func() { failed[i] = read() })
+	}
+	group.Wait()
+	for _, err := range failed {
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // readExeDraft loads the listings, images and app-level fields.
 func (c *MicrosoftClient) readExeDraft(ctx context.Context, appID string) (*exeDraft, error) {
 	draft := &exeDraft{content: microsoftSubmission{}, assets: map[string]exeAsset{}, spelled: map[string]string{}, unknown: map[string]string{}, groups: map[string]map[string]any{}}
@@ -453,8 +472,29 @@ func (c *MicrosoftClient) readExeDraft(ctx context.Context, appID string) (*exeD
 	var listings struct {
 		Listings []map[string]any `json:"listings"`
 	}
-	if _, err := c.exeCall(ctx, http.MethodGet, appID, "/metadata/listings", nil, &listings); err != nil {
-		return nil, fmt.Errorf("read the listings: %w", err)
+	var assets struct {
+		ListingAssets []struct {
+			Language    string     `json:"language"`
+			StoreLogos  []exeAsset `json:"storeLogos"`
+			Screenshots []exeAsset `json:"screenshots"`
+		} `json:"listingAssets"`
+	}
+	read := func(what, path string, out any) func() error {
+		return func() error {
+			if _, err := c.exeCall(ctx, http.MethodGet, appID, path, nil, out); err != nil {
+				return fmt.Errorf("read the %s: %w", what, err)
+			}
+			return nil
+		}
+	}
+	reads := []func() error{read("listings", "/metadata/listings", &listings), read("images", "/listings/assets", &assets)}
+	modules := map[string]*map[string]any{}
+	for module := range exeModuleKeys {
+		modules[module] = &map[string]any{}
+		reads = append(reads, read(module, "/metadata/"+module, modules[module]))
+	}
+	if err := allAtOnce(reads...); err != nil {
+		return nil, err
 	}
 	byLocale := map[string]any{}
 	for _, raw := range listings.Listings {
@@ -480,16 +520,6 @@ func (c *MicrosoftClient) readExeDraft(ctx context.Context, appID string) (*exeD
 	}
 	draft.content["listings"] = byLocale
 
-	var assets struct {
-		ListingAssets []struct {
-			Language    string     `json:"language"`
-			StoreLogos  []exeAsset `json:"storeLogos"`
-			Screenshots []exeAsset `json:"screenshots"`
-		} `json:"listingAssets"`
-	}
-	if _, err := c.exeCall(ctx, http.MethodGet, appID, "/listings/assets", nil, &assets); err != nil {
-		return nil, fmt.Errorf("read the images: %w", err)
-	}
 	for _, set := range assets.ListingAssets {
 		base := draft.content.baseListing(strings.ToLower(set.Language))
 		if base == nil {
@@ -518,11 +548,7 @@ func (c *MicrosoftClient) readExeDraft(ctx context.Context, appID string) (*exeD
 	}
 
 	for _, module := range slices.Sorted(maps.Keys(exeModuleKeys)) {
-		var data map[string]any
-		if _, err := c.exeCall(ctx, http.MethodGet, appID, "/metadata/"+module, nil, &data); err != nil {
-			return nil, fmt.Errorf("read the %s: %w", module, err)
-		}
-		_, fields := lookupFold(data, module)
+		_, fields := lookupFold(*modules[module], module)
 		// The names of a nested object's known fields, by that object.
 		known := map[string][]string{}
 		for _, key := range exeModuleKeys[module] {
@@ -652,7 +678,12 @@ type exePackage struct {
 	Type          string   `json:"packageType"`
 	Languages     []string `json:"languages"`
 	Architectures []string `json:"architectures"`
-	Parameters    string   `json:"installerParameters"`
+	// Silent is whether the installer runs silently by itself. One that does
+	// not needs Parameters for it.
+	Silent     bool   `json:"isSilentInstall"`
+	Parameters string `json:"installerParameters"`
+	// ErrorsURL explains the installer's error codes.
+	ErrorsURL string `json:"genericDocUrl"`
 }
 
 // exePackages reads the installers, and adds what rollout has no name for to
@@ -671,7 +702,7 @@ func (c *MicrosoftClient) exePackages(ctx context.Context, appID string, unknown
 			return nil, fmt.Errorf("read the packages: %w", err)
 		}
 		err := noteUnknown(unknown, fmt.Sprintf("packages.%d", i+1), fields,
-			"packageId", "packageUrl", "packageType", "languages", "architectures", "installerParameters")
+			"packageId", "packageUrl", "packageType", "languages", "architectures", "isSilentInstall", "installerParameters", "genericDocUrl")
 		if err != nil {
 			return nil, err
 		}

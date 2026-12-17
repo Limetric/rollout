@@ -41,7 +41,7 @@ const exeDraftJSON = `{
     "en-us": {"screenshots": [{"id": "s1", "w": 1920, "h": 1080}, {"id": "s2", "w": 1920, "h": 1080}, {"id": "s3", "w": 1366, "h": 768}], "storeLogos": [{"id": "l1", "w": 1080, "h": 1080}]},
     "de-de": {"screenshots": [{"id": "d1", "w": 1920, "h": 1080}], "storeLogos": [{"id": "l2", "w": 1080, "h": 1080}, {"id": "l3", "w": 720, "h": 1080}]}
   },
-  "packages": [{"packageId": "p1", "packageUrl": "https://contoso.com/setup.exe?token=s3cret", "packageType": "exe", "languages": ["en-us"], "architectures": ["X64"]}]
+  "packages": [{"packageId": "p1", "packageUrl": "https://contoso.com/setup.exe?token=s3cret", "packageType": "exe", "isSilentInstall": false, "installerParameters": "/S /norestart", "languages": ["en-us"], "architectures": ["X64"]}]
 }`
 
 type exeFakeAsset struct {
@@ -570,7 +570,7 @@ func TestExeFailedWritePutsTheDraftBack(t *testing.T) {
 		"refused text":       {failing("PATCH /metadata", 1, func(w http.ResponseWriter, _ *http.Request) { refuseExe(w, "too long") }), "en-us: save the listing text: Partner Center refused this (badrequest): listings: too long"},
 		"server error":       {failing("PATCH /metadata", 1, func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 500, `oops`) }), "Partner Center 500"},
 		"unreadable answer":  {failing("PATCH /metadata", 1, func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, `<html>`) }), "not in the form Microsoft documents"},
-		"saved but ignored":  {failing("PATCH /metadata", 1, func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, `{"isSuccess":true}`) }), "not saved as sent; it differs in listings.en-us.baseListing.whatsNew"},
+		"saved but ignored":  {failing("PATCH /metadata", 1, func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, `{"isSuccess":true}`) }), "it differs in listings.en-us.baseListing.whatsNew"},
 		"refused afterwards": {func(f *exeFake) { f.intercept = exeProblemAfter(f, 2) }, "the change was refused: listings: offensive"},
 	}
 	for name, tc := range tests {
@@ -602,6 +602,128 @@ func exeProblemAfter(f *exeFake, n int) func(http.ResponseWriter, *http.Request,
 		}
 		writeJSON(w, http.StatusOK, `{"isSuccess":true,"errors":[{"code":"policy","message":"offensive","target":"listings"}],"responseData":{"isReady":false}}`)
 		return true
+	}
+}
+
+// Somebody can edit the same draft in Partner Center while a write is being
+// made. Whatever they change has to survive, also when the write is taken back.
+func TestExeEditsByOthersSurvive(t *testing.T) {
+	image := func(t *testing.T) string { return writePNG(t, filepath.Join(t.TempDir(), "1.png"), 1920, 1080, "one") }
+	upload := func(t *testing.T, f *exeFake) WriteResult {
+		return previewExe(f, runExeUploadImages, ExeUploadImagesArgs{AppID: testExeID, Locale: "en-us", Type: "Screenshot", Files: []string{image(t)}})
+	}
+	sync := func(t *testing.T, f *exeFake) WriteResult {
+		return previewExe(f, runExeSyncListing, ExeSyncListingArgs{AppID: testExeID, Dir: exeSyncTree(t)})
+	}
+	add := func(t *testing.T, f *exeFake) WriteResult {
+		dir := writeTree(t, map[string]string{"fr-fr/description.txt": "Un outil", "fr-fr/license_terms.txt": "MIT"})
+		writePNG(t, filepath.Join(dir, "fr-fr/images/Screenshot/01.png"), 1920, 1080, "fr")
+		writePNG(t, filepath.Join(dir, "fr-fr/images/StoreLogoSquare.png"), 1080, 1080, "fr")
+		return previewExe(f, runExeSyncListing, ExeSyncListingArgs{AppID: testExeID, Dir: dir, Images: true, AddLocales: true})
+	}
+	declare := func(t *testing.T, f *exeFake) WriteResult {
+		yes := true
+		return previewExe(f, runExeUpdateDetails, ExeUpdateDetailsArgs{AppID: testExeID, AccessibilityTested: &yes})
+	}
+	declarations := func(f *exeFake) map[string]any { return jsonObject(f.draft.Properties["productDeclarations"]) }
+	logo := func(f *exeFake) {
+		f.draft.Assets["en-us"]["storeLogos"][0] = exeFakeAsset{ID: "theirs", W: 1080, H: 1080}
+	}
+	tests := map[string]struct {
+		preview func(*testing.T, *exeFake) WriteResult
+		// at is the call after which they make their edit, counting the
+		// earlier ones like it. fails makes the write fail after that.
+		at    string
+		skip  int
+		edit  func(f *exeFake)
+		fails bool
+		kept  func(f *exeFake) bool
+		calls string
+		want  string
+	}{
+		"logo during an upload": {preview: upload, at: "BLOB PUT", edit: logo,
+			kept: func(f *exeFake) bool {
+				return f.ids("en-us", "storeLogos") == "theirs" && f.ids("en-us", "screenshots") == "s1 s2 s3"
+			},
+			calls: "POST /listings/assets/create, BLOB PUT primary.example/new1",
+			want:  "somebody else changed the en-us images in the meantime — the draft was not changed"},
+		"logo before a restore": {preview: upload, at: "PUT /listings/assets/commit", edit: logo, fails: true,
+			kept:  func(f *exeFake) bool { return f.ids("en-us", "storeLogos") == "theirs" },
+			calls: "POST /listings/assets/create, BLOB PUT primary.example/new1, PUT /listings/assets/commit",
+			want:  "en-us images: no longer what was saved, so left alone"},
+		"text still to be saved": {preview: sync, at: "PATCH /metadata",
+			edit: func(f *exeFake) { f.draft.Listings["en-us"]["whatsNew"] = "Theirs" },
+			kept: func(f *exeFake) bool {
+				return f.draft.Listings["en-us"]["whatsNew"] == "Theirs" && f.draft.Listings["de-de"]["whatsNew"] == "Erste Version"
+			},
+			calls: "PATCH /metadata, PATCH /metadata", want: "somebody else changed the en-us listing text in the meantime"},
+		"text saved earlier": {preview: sync, at: "PATCH /metadata", skip: 1, fails: true,
+			edit: func(f *exeFake) { f.draft.Listings["de-de"]["whatsNew"] = "Theirs" },
+			kept: func(f *exeFake) bool {
+				return f.draft.Listings["de-de"]["whatsNew"] == "Theirs" && f.draft.Listings["en-us"]["whatsNew"] == "First release"
+			},
+			calls: "PATCH /metadata, PATCH /metadata, PATCH /metadata", want: "de-de listing text: no longer what was saved, so left alone"},
+		"a listing that was added": {preview: add, at: "PUT /listings/assets/commit", fails: true,
+			edit:  func(f *exeFake) { f.draft.Listings["fr-fr"]["whatsNew"] = "Theirs" },
+			kept:  func(f *exeFake) bool { return f.draft.Listings["fr-fr"]["whatsNew"] == "Theirs" },
+			calls: "PATCH /metadata, POST /listings/assets/create, BLOB PUT primary.example/new1, BLOB PUT primary.example/new2, PUT /listings/assets/commit",
+			want:  "fr-fr listing text: no longer what was saved, so left alone"},
+		"images of a listing that was added": {preview: add, at: "PUT /listings/assets/commit", fails: true,
+			edit: func(f *exeFake) {
+				f.draft.Assets["fr-fr"]["storeLogos"][0] = exeFakeAsset{ID: "theirs", W: 1080, H: 1080}
+			},
+			kept:  func(f *exeFake) bool { return f.ids("fr-fr", "storeLogos") == "theirs" },
+			calls: "PATCH /metadata, POST /listings/assets/create, BLOB PUT primary.example/new1, BLOB PUT primary.example/new2, PUT /listings/assets/commit",
+			want:  "fr-fr images: no longer what was saved, so left alone"},
+		"another declaration before": {preview: declare, at: "GET /metadata/properties",
+			edit: func(f *exeFake) { declarations(f)["penAndInkSupport"] = true },
+			kept: func(f *exeFake) bool {
+				return declarations(f)["penAndInkSupport"] == true && declarations(f)["accessibilitySupport"] == false
+			},
+			calls: "", want: "somebody else changed the properties in the meantime — the draft was not changed"},
+		"another declaration after": {preview: declare, at: "PATCH /metadata", fails: true,
+			edit:  func(f *exeFake) { declarations(f)["penAndInkSupport"] = true },
+			kept:  func(f *exeFake) bool { return declarations(f)["penAndInkSupport"] == true },
+			calls: "PATCH /metadata", want: "properties: no longer what was saved, so left alone"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			f := newExeFake(t)
+			res := tc.preview(t, f)
+			// The call they follow has to be answered first, so their edit is
+			// made when the next one comes in.
+			seen, due, edited, failed := 0, false, false, false
+			f.intercept = func(w http.ResponseWriter, _ *http.Request, call string) bool {
+				if due && !edited && (tc.at != "GET /metadata/properties" || call == "GET /status" || strings.HasPrefix(call, "GET /metadata/properties")) {
+					tc.edit(f)
+					edited = true
+				}
+				if strings.HasPrefix(call, tc.at) {
+					due = due || seen == tc.skip
+					seen++
+				}
+				if tc.fails && edited && !failed && call == "GET /status" {
+					failed = true
+					writeJSON(w, http.StatusOK, `{"isSuccess":true,"errors":[{"code":"policy","message":"offensive"}],"responseData":{"isReady":false}}`)
+					return true
+				}
+				return false
+			}
+			_, err := f.confirm(res.ConfirmToken)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("error = %v, want %q", err, tc.want)
+			}
+			if !tc.kept(f) {
+				t.Errorf("draft is %s", f.snapshot())
+			}
+			// Uploads have no fixed order.
+			got, want := slices.Clone(f.calls), strings.Split(tc.calls, ", ")
+			slices.Sort(got)
+			slices.Sort(want)
+			if strings.Join(got, ", ") != strings.Join(want, ", ") {
+				t.Errorf("writes = %v, want %v", got, want)
+			}
+		})
 	}
 }
 
@@ -777,8 +899,8 @@ func TestExeImageFailures(t *testing.T) {
 	tests := map[string]struct {
 		intercept func(f *exeFake) func(http.ResponseWriter, *http.Request, string) bool
 		want      string
-		// restored is whether the draft had been changed by then.
-		restored bool
+		// outcome is what became of the draft.
+		outcome string
 	}{
 		"both addresses refuse": {func(*exeFake) func(http.ResponseWriter, *http.Request, string) bool {
 			return func(w http.ResponseWriter, _ *http.Request, call string) bool {
@@ -788,7 +910,7 @@ func TestExeImageFailures(t *testing.T) {
 				}
 				return false
 			}
-		}, "the storage service answered 403", false},
+		}, "the storage service answered 403", "the draft was not changed"},
 		"too few places": {func(f *exeFake) func(http.ResponseWriter, *http.Request, string) bool {
 			return func(w http.ResponseWriter, _ *http.Request, call string) bool {
 				if strings.HasSuffix(call, "/create") {
@@ -797,7 +919,7 @@ func TestExeImageFailures(t *testing.T) {
 				}
 				return false
 			}
-		}, "too few places", false},
+		}, "too few places", "the draft was not changed"},
 		"order ignored": {func(f *exeFake) func(http.ResponseWriter, *http.Request, string) bool {
 			return func(w http.ResponseWriter, _ *http.Request, call string) bool {
 				if strings.HasSuffix(call, "/commit") && f.bodies[len(f.bodies)-1] != nil && len(f.calls) == 3 {
@@ -808,7 +930,7 @@ func TestExeImageFailures(t *testing.T) {
 				}
 				return false
 			}
-		}, "not saved as sent", true},
+		}, "not saved as sent", "en-us images: no longer what was saved, so left alone"},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -818,14 +940,10 @@ func TestExeImageFailures(t *testing.T) {
 			res := previewExe(f, runExeUploadImages, ExeUploadImagesArgs{AppID: testExeID, Locale: "en-us", Type: "Screenshot", Files: []string{file}, Replace: []int{1}})
 			f.intercept = tc.intercept(f)
 			_, err := f.confirm(res.ConfirmToken)
-			outcome := "the draft was not changed"
-			if tc.restored {
-				outcome = "put back as it was"
+			if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), tc.outcome) {
+				t.Errorf("error = %v, want %q and %q", err, tc.want, tc.outcome)
 			}
-			if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), outcome) {
-				t.Errorf("error = %v, want %q and %q", err, tc.want, outcome)
-			}
-			if f.snapshot() != before {
+			if name != "order ignored" && f.snapshot() != before {
 				t.Errorf("draft is %s", f.snapshot())
 			}
 			if log := auditText(t); strings.Contains(log, "s3cret") || err != nil && strings.Contains(err.Error(), "s3cret") {
@@ -857,7 +975,7 @@ func TestExeSecondUploadAddress(t *testing.T) {
 // is not a failure. Another picture in its place is, and one that cannot be
 // read has to be reported.
 func TestExeNewImageIDs(t *testing.T) {
-	const saved, same, restored, unsure = "Saved in the draft", "put back as it was", "could not be put back completely", "could not be checked"
+	const saved, left, same, incomplete, unsure = "Saved in the draft", "left alone", "put back as it was", "could not be put back completely", "could not be checked"
 	pictures := map[string][]byte{}
 	for _, name := range []string{"one", "two", "three"} {
 		pictures[name], _ = os.ReadFile(writePNG(t, filepath.Join(t.TempDir(), "1.png"), 1920, 1080, name))
@@ -867,18 +985,19 @@ func TestExeNewImageIDs(t *testing.T) {
 		// when all of them have a new ID; "" is one that cannot be read.
 		renamed []string
 		width   int
-		// undone are those of s1 and s2 after putting them back.
+		// undone are those of s1 and s2 after putting them back, which happens
+		// because the status then reports a problem.
 		undone []string
 		want   []string
 	}{
 		"same images":     {renamed: []string{"one", "two", "three"}, want: []string{saved}},
-		"another size":    {renamed: []string{"one", "two", "three"}, width: 1600, want: []string{"not saved as sent", same}},
-		"swapped":         {renamed: []string{"two", "one", "three"}, want: []string{"not saved as sent", same}},
-		"another picture": {renamed: []string{"one", "two", "two"}, want: []string{"not saved as sent", same}},
+		"another size":    {renamed: []string{"one", "two", "three"}, width: 1600, want: []string{"not saved as sent", left}},
+		"swapped":         {renamed: []string{"two", "one", "three"}, want: []string{"not saved as sent", left}},
+		"another picture": {renamed: []string{"one", "two", "two"}, want: []string{"not saved as sent", left}},
 		"unreadable":      {renamed: []string{"one", "two", ""}, want: []string{saved, "could not check", "en-us Screenshot 4"}},
-		"undone":          {renamed: []string{"two", "one", "three"}, undone: []string{"one", "two"}, want: []string{"not saved as sent", same}},
-		"undone, swapped": {renamed: []string{"two", "one", "three"}, undone: []string{"two", "one"}, want: []string{"not saved as sent", restored}},
-		"undone, unknown": {renamed: []string{"two", "one", "three"}, undone: []string{"one", ""}, want: []string{"not saved as sent", unsure, "en-us Screenshot 2"}},
+		"undone":          {renamed: []string{"one", "two", "three"}, undone: []string{"one", "two"}, want: []string{"offensive", same}},
+		"undone, swapped": {renamed: []string{"one", "two", "three"}, undone: []string{"two", "one"}, want: []string{"offensive", incomplete}},
+		"undone, unknown": {renamed: []string{"one", "two", "three"}, undone: []string{"one", ""}, want: []string{"offensive", unsure, "en-us Screenshot 2"}},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -909,6 +1028,12 @@ func TestExeNewImageIDs(t *testing.T) {
 				}
 				f.ok(w, nil)
 				return true
+			}
+			if tc.undone != nil {
+				rename, problem := f.intercept, exeProblemAfter(f, 3)
+				f.intercept = func(w http.ResponseWriter, r *http.Request, call string) bool {
+					return problem(w, r, call) || rename(w, r, call)
+				}
 			}
 			out, err := f.confirm(res.ConfirmToken)
 			text := out.Detail
@@ -1183,27 +1308,24 @@ func TestExeDetailsKeepUnknownFields(t *testing.T) {
 		}
 		check(t, f, false)
 	})
-	for name, returns := range map[string]bool{"lost, then back": true, "lost for good": false} {
-		t.Run(name, func(t *testing.T) {
-			f, res := setup(t)
-			f.intercept = func(w http.ResponseWriter, _ *http.Request, call string) bool {
-				if call != "PATCH /metadata" || returns && len(f.calls) > 1 {
-					return false
-				}
-				f.patch(f.bodies[len(f.bodies)-1])
-				delete(declarations(f), "futureFlag")
-				f.ok(w, nil)
-				return true
+	t.Run("lost", func(t *testing.T) {
+		f, res := setup(t)
+		f.intercept = func(w http.ResponseWriter, _ *http.Request, call string) bool {
+			if call != "PATCH /metadata" {
+				return false
 			}
-			want := "still differs in properties.productDeclarations.futureFlag"
-			if returns {
-				want = "put back as it was"
-			}
-			if _, err := f.confirm(res.ConfirmToken); err == nil || !strings.Contains(err.Error(), "not saved as sent; it differs in properties.productDeclarations.futureFlag") || !strings.Contains(err.Error(), want) {
+			f.patch(f.bodies[len(f.bodies)-1])
+			delete(declarations(f), "futureFlag")
+			f.ok(w, nil)
+			return true
+		}
+		_, err := f.confirm(res.ConfirmToken)
+		for _, want := range []string{"it differs in properties.productDeclarations.futureFlag", "properties: no longer what was saved, so left alone"} {
+			if err == nil || !strings.Contains(err.Error(), want) {
 				t.Errorf("error = %v, want %q", err, want)
 			}
-		})
-	}
+		}
+	})
 }
 
 func TestExeDetailsAreRestored(t *testing.T) {
@@ -1271,7 +1393,7 @@ func TestExeSubmitShowsTheWholeDraft(t *testing.T) {
 		"category: DeveloperTools", "subcategory: Database", "website: https://contoso.com", "support_contact: help@contoso.com",
 		"certification_notes: 14 characters (text not shown)", "depends_on_drivers: true", "required_hardware: Touch", "recommended_hardware: Mouse",
 		"discoverability: DISCOVERABLE", "markets (3): BR, DE, US", "system requirement Memory: minimum 1GB, recommended 4GB",
-		"pricing: PAID", "free_trial: NO_FREE_TRIAL", "package exe X64 for en-us: https://contoso.com/setup.exe", "(values not shown): listings.en-us.futureField\n", "cannot show what is published",
+		"pricing: PAID", "free_trial: NO_FREE_TRIAL", "package exe X64 for en-us: https://contoso.com/setup.exe", "(values not shown): listings.en-us.futureField\n", "silent without arguments: false; installer arguments: /S /norestart", "nobody should edit the app in Partner Center while you confirm", "cannot show what is published",
 	} {
 		if !strings.Contains(preview, want) {
 			t.Errorf("the preview lacks %q:\n%s", want, preview)
@@ -1331,9 +1453,13 @@ func TestExeSubmitRefusals(t *testing.T) {
 		"not ready":             {func(f *exeFake) { f.ready = false }, "not ready", 0},
 		"already active":        {func(f *exeFake) { f.ongoing, f.submissions["77"] = "77", "INPROGRESS" }, "still in progress", 0},
 		"started while checking": {func(f *exeFake) {
+			statuses := 0
 			f.intercept = func(_ http.ResponseWriter, _ *http.Request, call string) bool {
-				if call == "GET /packages" {
-					f.ongoing, f.submissions["77"] = "77", "INPROGRESS"
+				// The first look at the status is whether it may be submitted.
+				if call == "GET /status" {
+					if statuses++; statuses == 2 {
+						f.ongoing, f.submissions["77"] = "77", "INPROGRESS"
+					}
 				}
 				return false
 			}

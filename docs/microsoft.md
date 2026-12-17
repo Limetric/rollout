@@ -341,6 +341,12 @@ error tells you to. It does not say whether images keep their ID either. When
 one comes back with a new ID, `rollout` compares its content. If it cannot read
 the image, it names the one to check.
 
+**Avoid editing in Partner Center at the same time.** The draft is shared and the
+API cannot lock it. `rollout` reads it again before each step and stops when
+somebody else changed the same part. A failed edit leaves alone what was changed
+in the meantime and names it. The draft is also checked right before it is
+submitted, but the API then takes whatever the draft holds at that moment.
+
 **One submission at a time.** While one is in progress, or while the draft is
 incomplete, the API takes no changes. `submission status` shows why.
 
