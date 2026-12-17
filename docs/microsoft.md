@@ -39,7 +39,9 @@ rollout login microsoft
 ```
 
 This asks for the three values and checks them with Microsoft. Credentials that
-Entra rejects are not saved, so a failed attempt leaves a working setup alone.
+Entra rejects are not saved. If only Partner Center access is missing, a first
+sign-in is saved so that you can grant the role and run `rollout doctor
+microsoft` again. An existing sign-in is replaced only once the new one works.
 
 The IDs go into `config.toml`. The key goes into the token store (`0600`, next to
 the other platforms' sign-ins), and `ROLLOUT_TOKEN_STORE` moves it.
@@ -63,7 +65,7 @@ Everything can come from the environment, with no sign-in and no config file:
 | `MICROSOFT_TENANT_ID` | Entra tenant ID, or a verified domain of the tenant |
 | `MICROSOFT_CLIENT_ID` | client ID of the Entra application |
 | `MICROSOFT_CLIENT_SECRET` | the application's key |
-| `MICROSOFT_API_BASE_URL` | endpoint override (tests) |
+| `MICROSOFT_API_BASE_URL` | endpoint override (tests), `https://` unless it is local |
 | `ROLLOUT_TOKEN_STORE` | where the saved key lives |
 
 The IDs can also be written by hand:

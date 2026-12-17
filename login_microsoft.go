@@ -39,8 +39,8 @@ var microsoftLoginCmd = &cobra.Command{
 		"  rollout login microsoft --tenant-id … --client-id … --client-secret-stdin\n" +
 		"      Read the client secret from standard input, for scripts.\n\n" +
 		"The IDs are written to the config file and the secret to the token store.\n" +
-		"Nothing is saved when Microsoft rejects the credentials. CI needs no sign-in:\n" +
-		"set " + microsoftTenantEnv + ", " + microsoftClientEnv + " and " + microsoftSecretEnv + ".",
+		"A sign-in that already exists is replaced only once the new one works. CI needs\n" +
+		"no sign-in: set " + microsoftTenantEnv + ", " + microsoftClientEnv + " and " + microsoftSecretEnv + ".",
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		out := cmd.OutOrStdout()
@@ -170,11 +170,14 @@ func promptUntilValid(out io.Writer, p prompter, label, current string, validate
 	}
 }
 
-// runMicrosoftLogin signs in, saves the credential, then checks access.
+// runMicrosoftLogin checks the credentials against Entra and Partner Center,
+// then saves them.
 //
-// The order matters. Entra's verdict comes first, so credentials it rejects
-// never replace ones that work. Partner Center's comes after the save: a
-// missing role is fixed there, not by entering the same values again.
+// Credentials Entra rejects are never saved. Ones that only Partner Center
+// turns away are saved on a first sign-in, because what is missing is granted
+// there and not by entering the same values again. They do not replace a
+// sign-in that already exists: that one may work, and its key cannot be looked
+// up again.
 func runMicrosoftLogin(ctx context.Context, out io.Writer, cfg *MicrosoftConfig, target string) error {
 	client, err := newMicrosoftClientFor(ctx, cfg)
 	if err != nil {
@@ -183,21 +186,34 @@ func runMicrosoftLogin(ctx context.Context, out io.Writer, cfg *MicrosoftConfig,
 	if _, err := client.tokens.Token(); err != nil {
 		return fmt.Errorf("nothing was saved: %w", err)
 	}
+	res, accessErr := runMicrosoftDoctorLive(ctx, out, client)
+	if accessErr != nil && hasMicrosoftSignIn() {
+		return fmt.Errorf("nothing was saved, and the existing sign-in was kept: %w", accessErr)
+	}
 	if err := saveMicrosoftCredentials(target, cfg); err != nil {
 		return err
 	}
 	s := newStyles(out)
-	fmt.Fprintf(out, "%s Signed in. IDs written to %s, client secret to the token store\n", s.markOK(), s.accent(target))
+	fmt.Fprintf(out, "%s IDs written to %s, client secret to the token store\n", s.markOK(), s.accent(target))
 	warnMicrosoftEnvOverrides(cfg)
-
-	res, err := runMicrosoftDoctorLive(ctx, out, client)
-	if err != nil {
-		return fmt.Errorf("the credentials were saved, but the live check did not pass (run `rollout doctor microsoft` to repeat it): %w", err)
+	if accessErr != nil {
+		return fmt.Errorf("the credentials were saved, but Partner Center access is not working yet (run `rollout doctor microsoft` to check again): %w", accessErr)
 	}
 	if res == liveOK {
 		fmt.Fprintf(out, "\n%s — try `rollout microsoft apps`.\n", s.success("READY"))
 	}
 	return nil
+}
+
+// hasMicrosoftSignIn reports whether saving would replace something: a saved
+// secret, whichever profile it belongs to, or a configuration that is already
+// complete.
+func hasMicrosoftSignIn() bool {
+	if saved, err := readMicrosoftSecret(); err == nil && saved != nil {
+		return true
+	}
+	cfg, err := loadMicrosoftLoginConfig(configPath)
+	return err == nil && cfg.TenantID != "" && cfg.ClientID != "" && cfg.clientSecret != ""
 }
 
 // saveMicrosoftCredentials writes the IDs and the secret together or not at

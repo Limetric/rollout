@@ -133,6 +133,8 @@ func TestMicrosoftValidateNamesTheProblem(t *testing.T) {
 		{name: "multi-tenant alias", tenant: "common", client: testClientID, secret: testSecret, want: "tenant ID is neither"},
 		{name: "path in tenant", tenant: "evil.com/x", client: testClientID, secret: testSecret, want: "tenant ID is neither"},
 		{name: "client is not a GUID", tenant: testTenantID, client: "my-app", secret: testSecret, want: "client ID is not a GUID"},
+		{name: "remote plain HTTP", toml: "[microsoft]\napi_base_url = \"http://proxy.example.com\"\n", tenant: testTenantID, client: testClientID, secret: testSecret, want: "must start with https://"},
+		{name: "remote HTTPS", toml: "[microsoft]\napi_base_url = \"https://proxy.example.com\"\n", tenant: testTenantID, client: testClientID, secret: testSecret},
 		{name: "secret in TOML", toml: "[microsoft]\nclient_secret = \"" + testSecret + "\"\n", tenant: testTenantID, client: testClientID, secret: testSecret, want: "delete it there"},
 	}
 	for _, tc := range tests {
@@ -206,6 +208,13 @@ func TestMicrosoftConfigured(t *testing.T) {
 	useConfig(t, writeConfig(t, "[play]\npackage_name = \"com.example.app\"\n"))
 	if microsoftConfigured() {
 		t.Error("a Play-only setup must not count as a Microsoft one")
+	}
+	// Every --config profile shares the store, so this key may be another's.
+	if err := writeMicrosoftSecret(microsoftSecret{ClientSecret: testSecret, ClientID: testClientID}); err != nil {
+		t.Fatal(err)
+	}
+	if microsoftConfigured() {
+		t.Error("a saved key alone must not count as a Microsoft setup")
 	}
 	t.Setenv(microsoftTenantEnv, testTenantID)
 	if !microsoftConfigured() {
@@ -702,7 +711,6 @@ func TestMicrosoftLoginCommand(t *testing.T) {
 	}))
 	defer api.Close()
 	t.Setenv("MICROSOFT_API_BASE_URL", api.URL) // test mode: the whole command runs offline
-	t.Setenv(microsoftSecretEnv, "older-secret")
 	warnings := captureWarnings(t)
 
 	run := func(stdin string, args ...string) (string, error) {
@@ -720,7 +728,19 @@ func TestMicrosoftLoginCommand(t *testing.T) {
 		return out.String(), err
 	}
 
-	out, err := run(testSecret+"\n", "--tenant-id", testTenantID, "--client-id", testClientID, "--client-secret-stdin")
+	// A first sign-in is kept although the role is missing: that is fixed in
+	// Partner Center, not by typing the same values again.
+	status = http.StatusForbidden
+	if _, err := run("first-secret\n", "--tenant-id", testTenantID, "--client-id", testClientID, "--client-secret-stdin"); err == nil || !strings.Contains(err.Error(), "credentials were saved") {
+		t.Errorf("first login without the role: %v", err)
+	}
+	if saved, err := readMicrosoftSecret(); err != nil || saved == nil || saved.ClientSecret != "first-secret" {
+		t.Fatalf("saved = %+v, %v", saved, err)
+	}
+
+	status = http.StatusOK
+	t.Setenv(microsoftSecretEnv, "older-secret")
+	out, err := run(testSecret+"\n", "--client-secret-stdin")
 	if err != nil || !strings.Contains(out, "READY") {
 		t.Fatalf("login = %v\n%s", err, out)
 	}
@@ -735,13 +755,22 @@ func TestMicrosoftLoginCommand(t *testing.T) {
 		t.Errorf("output leaks the secret:\n%s", out)
 	}
 
-	// A missing role is fixed in Partner Center, so the credentials are kept.
-	status = http.StatusForbidden
-	if _, err := run("newer-secret\n", "--client-secret-stdin"); err == nil || !strings.Contains(err.Error(), "credentials were saved") {
-		t.Errorf("login without the role: %v", err)
-	}
-	if saved, err := readMicrosoftSecret(); err != nil || saved.ClientSecret != "newer-secret" {
-		t.Errorf("saved = %+v, %v", saved, err)
+	// An application Partner Center turns away, or cannot vouch for right now,
+	// must not replace the one that works.
+	original := retryBaseDelay
+	retryBaseDelay = time.Millisecond
+	t.Cleanup(func() { retryBaseDelay = original })
+	before, _ := os.ReadFile(path)
+	for _, status = range []int{http.StatusForbidden, http.StatusServiceUnavailable} {
+		if _, err := run("other-secret\n", "--client-id", testTenantID, "--client-secret-stdin"); err == nil || !strings.Contains(err.Error(), "existing sign-in was kept") {
+			t.Errorf("login with HTTP %d: %v", status, err)
+		}
+		if saved, err := readMicrosoftSecret(); err != nil || saved.ClientSecret != testSecret || saved.ClientID != testClientID {
+			t.Errorf("HTTP %d replaced the saved secret: %+v, %v", status, saved, err)
+		}
+		if after, _ := os.ReadFile(path); !bytes.Equal(before, after) {
+			t.Errorf("HTTP %d changed the config:\n%s", status, after)
+		}
 	}
 
 	if _, err := run("", "--client-secret-stdin"); err == nil || !strings.Contains(err.Error(), "no client secret") {

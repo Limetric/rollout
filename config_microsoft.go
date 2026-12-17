@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -127,6 +128,10 @@ func (c *MicrosoftConfig) validate() error {
 	if c.isTest() {
 		return nil
 	}
+	// Every request carries a live access token.
+	if u, err := url.Parse(c.BaseURL); err != nil || u.Scheme != "https" || u.Host == "" {
+		return errors.New("the Microsoft Store API address must start with https:// — correct or remove MICROSOFT_API_BASE_URL / [microsoft].api_base_url")
+	}
 	if c.TenantID == "" && c.ClientID == "" && c.clientSecret == "" && c.secretErr == nil {
 		return fmt.Errorf("no Microsoft Store credentials — run `rollout login microsoft`, or set %s, %s and %s", microsoftTenantEnv, microsoftClientEnv, microsoftSecretEnv)
 	}
@@ -171,15 +176,17 @@ func validateMicrosoftClientID(id string) error {
 // nothing to authenticate to.
 func (c *MicrosoftConfig) isTest() bool { return isLoopbackURL(c.BaseURL) }
 
-// microsoftConfigured reports whether the user has started setting up the
-// Microsoft Store, so a plain `rollout doctor` leaves it out for everyone else.
+// microsoftConfigured reports whether this configuration has started setting up
+// the Microsoft Store, so a plain `rollout doctor` leaves it out for everyone
+// else. A saved secret alone does not count: every --config profile shares the
+// store, so it may belong to another one.
 func microsoftConfigured() bool {
 	cfg, err := loadMicrosoftConfig(configPath)
 	if err != nil {
 		return true // an unreadable config file is a finding, not a reason to skip
 	}
-	return cfg.TenantID != "" || cfg.ClientID != "" || cfg.clientSecret != "" ||
-		cfg.secretErr != nil || cfg.SecretInFile != nil
+	return cfg.TenantID != "" || cfg.ClientID != "" || cfg.SecretInFile != nil ||
+		strings.TrimSpace(os.Getenv(microsoftSecretEnv)) != ""
 }
 
 // microsoftSettings is the credential summary `doctor` and `config show` share.
