@@ -5,14 +5,17 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -108,12 +111,13 @@ func (p exePackage) name() string {
 	return fmt.Sprintf("%s (%s %s)", p.ID, p.Type, strings.Join(p.Architectures, "/"))
 }
 
-// returnCodes lists what the installer's return codes mean.
-func (p exePackage) returnCodes() []string {
+// returnCodes lists what the installer's return codes mean, with their addresses
+// rendered by address.
+func (p exePackage) returnCodes(address func(string) string) []string {
 	var out []string
 	for _, scenario := range p.Errors {
 		for _, detail := range scenario.Details {
-			out = append(out, strings.TrimSpace(fmt.Sprintf("%s = %s %s", detail.Value, scenario.Scenario, detail.URL)))
+			out = append(out, strings.TrimSpace(fmt.Sprintf("%s = %s %s", detail.Value, scenario.Scenario, address(detail.URL))))
 		}
 	}
 	slices.Sort(out)
@@ -121,19 +125,34 @@ func (p exePackage) returnCodes() []string {
 }
 
 // exePackageFields are the fields to show and compare, as the commands name
-// them. Neither capitals nor the order of a list mean anything.
+// them. Neither capitals nor the order of a list mean anything. address renders
+// each address among the values: as it is to compare, and fit for display.
 var exePackageFields = []struct {
 	name string
-	text func(exePackage) string
+	text func(p exePackage, address func(string) string) string
 }{
-	{"url", func(p exePackage) string { return p.URL }},
-	{"type", func(p exePackage) string { return strings.ToLower(p.Type) }},
-	{"architecture", func(p exePackage) string { return foldedList(p.Architectures) }},
-	{"languages", func(p exePackage) string { return foldedList(p.Languages) }},
-	{"silent", func(p exePackage) string { return fmt.Sprint(p.Silent) }},
-	{"installer_parameters", func(p exePackage) string { return p.Parameters }},
-	{"error_codes_url", func(p exePackage) string { return p.ErrorsURL }},
-	{"return_codes", func(p exePackage) string { return strings.Join(p.returnCodes(), ", ") }},
+	{"url", func(p exePackage, address func(string) string) string { return address(p.URL) }},
+	{"type", func(p exePackage, _ func(string) string) string { return strings.ToLower(p.Type) }},
+	{"architecture", func(p exePackage, _ func(string) string) string { return foldedList(p.Architectures) }},
+	{"languages", func(p exePackage, _ func(string) string) string { return foldedList(p.Languages) }},
+	{"silent", func(p exePackage, _ func(string) string) string { return fmt.Sprint(p.Silent) }},
+	{"installer_parameters", func(p exePackage, _ func(string) string) string { return p.Parameters }},
+	{"error_codes_url", func(p exePackage, address func(string) string) string { return address(p.ErrorsURL) }},
+	{"return_codes", func(p exePackage, address func(string) string) string {
+		return strings.Join(p.returnCodes(address), ", ")
+	}},
+}
+
+func fullAddress(address string) string { return address }
+
+const queryHidden = ` (the part of an address after "?" is not shown)`
+
+// shownAddress is an address fit for display.
+func shownAddress(address string) string {
+	if shown := withoutQuery(address); shown != address {
+		return shown + queryHidden
+	}
+	return address
 }
 
 func foldedList(items []string) string {
@@ -149,7 +168,7 @@ func foldedList(items []string) string {
 // out of it.
 func withoutQueries(text string) string {
 	if shown := withoutSignatures(text); shown != text {
-		return shown + ` (the part of an address after "?" is not shown)`
+		return shown + queryHidden
 	}
 	return text
 }
@@ -157,7 +176,7 @@ func withoutQueries(text string) string {
 func (p exePackage) describe() []string {
 	var out []string
 	for _, field := range exePackageFields {
-		if text := field.text(p); text != "" {
+		if text := field.text(p, shownAddress); text != "" {
 			out = append(out, field.name+": "+withoutQueries(text))
 		}
 	}
@@ -168,15 +187,15 @@ func (p exePackage) describe() []string {
 func (p exePackage) changesTo(next exePackage) []string {
 	var out []string
 	for _, field := range exePackageFields {
-		was, is := field.text(p), field.text(next)
+		if field.text(p, fullAddress) == field.text(next, fullAddress) {
+			continue
+		}
+		was, is := withoutQueries(field.text(p, shownAddress)), withoutQueries(field.text(next, shownAddress))
 		if was == is {
+			out = append(out, fmt.Sprintf("%s: %s — it changes only in the part that is not shown", field.name, is))
 			continue
 		}
-		if withoutQueries(was) == withoutQueries(is) {
-			out = append(out, fmt.Sprintf(`%s: %s — it changes only after the "?"`, field.name, withoutSignatures(is)))
-			continue
-		}
-		out = append(out, fmt.Sprintf("%s: %s → %s", field.name, orNone(withoutQueries(was)), orNone(withoutQueries(is))))
+		out = append(out, fmt.Sprintf("%s: %s → %s", field.name, orNone(was), orNone(is)))
 	}
 	return out
 }
@@ -300,6 +319,15 @@ func (e *exePackageEdit) patch(current exePackage) map[string]any {
 	return out
 }
 
+// revert holds the former values of what patch changes.
+func (e *exePackageEdit) revert(former exePackage) map[string]any {
+	out := map[string]any{}
+	for key, value := range e.patch(former) {
+		out[key] = orEmpty(former.raw[key], value)
+	}
+	return out
+}
+
 // --- the installer ---
 
 // exeInstallerTimeout bounds the download of an installer, which can be large.
@@ -388,35 +416,148 @@ func (c *MicrosoftClient) fetchInstallerOnce(ctx context.Context, address string
 	if resp.StatusCode != http.StatusOK {
 		return nil, resp.StatusCode, resp.Header.Get("Retry-After"), fmt.Errorf("the server answered %d (%s)", resp.StatusCode, http.StatusText(resp.StatusCode))
 	}
-	body := bufio.NewReader(resp.Body)
-	start, err := body.Peek(8)
+	body := bufio.NewReaderSize(resp.Body, installerHeadBytes)
+	head, err := body.Peek(installerHeadBytes)
 	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, 0, "", fmt.Errorf("the download failed: %w", err)
 	}
-	if found.Type = installerType(start); found.Type == "" {
-		hint := "it is neither an EXE nor an MSI file; the address has to lead to the installer itself, not to a page"
-		if bytes.HasPrefix(start, []byte("PK")) {
-			hint = "it is a ZIP or MSIX file, and only EXE and MSI files can be used here"
-		}
-		return nil, resp.StatusCode, "", errors.New(hint)
+	format, err := readInstallerHead(head)
+	if err != nil {
+		return nil, resp.StatusCode, "", err
 	}
+	found.Type = format.kind
+	// Everything is hashed and nothing kept, but for the one entry of an MSI file
+	// that says what it is.
 	sum := sha256.New()
-	if found.Size, err = io.Copy(sum, body); err != nil {
-		return nil, 0, "", fmt.Errorf("the download failed: %w", err)
+	stream := io.TeeReader(body, sum)
+	var entry bytes.Buffer
+	for _, part := range []struct {
+		to   io.Writer
+		size int64
+	}{{io.Discard, format.entryAt}, {&entry, format.entrySize}, {io.Discard, math.MaxInt64}} {
+		n, err := io.CopyN(part.to, stream, part.size)
+		found.Size += n
+		if errors.Is(err, io.EOF) {
+			break // the end of the file; a lost connection is another error
+		}
+		if err != nil {
+			return nil, 0, "", fmt.Errorf("the download failed: %w", err)
+		}
+	}
+	if found.Size < format.atLeast || int64(entry.Len()) < format.entrySize {
+		return nil, resp.StatusCode, "", errInstallerCut
+	}
+	if format.kind == "msi" && !bytes.Equal(entry.Bytes()[80:96], msiClass) {
+		return nil, resp.StatusCode, "", errors.New("it is in the format of an MSI file but holds something else, such as an Office document or a patch")
 	}
 	found.SHA256 = hex.EncodeToString(sum.Sum(nil))
 	return found, resp.StatusCode, "", nil
 }
 
-// installerType recognizes a program and the container format that MSI files use.
-func installerType(start []byte) string {
+// installerHeadBytes is enough for every header of an EXE file.
+const installerHeadBytes = 64 << 10
+
+var (
+	errInstallerCut     = errors.New("the file is incomplete: its end is missing")
+	errInstallerDamaged = errors.New("it starts like an EXE file but is not a Windows program")
+	// msiClass is how an MSI file identifies itself in its first directory entry.
+	msiClass = []byte{0x84, 0x10, 0x0c, 0, 0, 0, 0, 0, 0xc0, 0, 0, 0, 0, 0, 0, 0x46}
+)
+
+// installerFormat is what the start of a file says about the rest.
+type installerFormat struct {
+	kind string
+	// atLeast is the size that the file refers to itself.
+	atLeast int64
+	// entryAt and entrySize locate the first directory entry of an MSI file.
+	entryAt   int64
+	entrySize int64
+}
+
+func readInstallerHead(head []byte) (installerFormat, error) {
 	switch {
-	case bytes.HasPrefix(start, []byte("MZ")):
-		return "exe"
-	case bytes.HasPrefix(start, []byte{0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1}):
-		return "msi"
+	case bytes.HasPrefix(head, []byte("MZ")):
+		return readProgramHead(head)
+	case bytes.HasPrefix(head, []byte{0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1}):
+		return readDatabaseHead(head)
+	case bytes.HasPrefix(head, []byte("PK")):
+		return installerFormat{}, errors.New("it is a ZIP or MSIX file, and only EXE and MSI files can be used here")
 	}
-	return ""
+	return installerFormat{}, errors.New("it is neither an EXE nor an MSI file; the address has to lead to the installer itself, not to a page")
+}
+
+// readProgramHead reads the PE header: https://learn.microsoft.com/en-us/windows/win32/debug/pe-format
+func readProgramHead(head []byte) (installerFormat, error) {
+	out := installerFormat{kind: "exe"}
+	if len(head) < 64 {
+		return out, errInstallerCut
+	}
+	u16 := func(at int) int { return int(binary.LittleEndian.Uint16(head[at:])) }
+	u32 := func(at int) int64 { return int64(binary.LittleEndian.Uint32(head[at:])) }
+	start := u32(0x3c)
+	if start+24 > int64(len(head)) {
+		if len(head) < installerHeadBytes {
+			return out, errInstallerCut
+		}
+		return out, errInstallerDamaged
+	}
+	pe := int(start)
+	const program, library = 0x0002, 0x2000
+	if string(head[pe:pe+4]) != "PE\x00\x00" || u16(pe+22)&program == 0 || u16(pe+22)&library != 0 {
+		return out, errInstallerDamaged
+	}
+	optional := pe + 24
+	sections, count := optional+u16(pe+20), u16(pe+6)
+	if sections+40*count > len(head) {
+		if len(head) < installerHeadBytes {
+			return out, errInstallerCut
+		}
+		return out, errInstallerDamaged
+	}
+	// The list of data directories starts after fields whose size depends on
+	// whether this is a 32-bit or a 64-bit program.
+	directories := 0
+	if sections-optional >= 2 {
+		directories = map[int]int{0x10b: optional + 96, 0x20b: optional + 112}[u16(optional)]
+	}
+	if directories == 0 || directories > sections || count == 0 {
+		return out, errInstallerDamaged
+	}
+	for i := range count {
+		section := sections + 40*i
+		if size := u32(section + 16); size > 0 {
+			out.atLeast = max(out.atLeast, u32(section+20)+size)
+		}
+	}
+	// The signature comes last, so it tells whether an installer's payload,
+	// which is no section, is there.
+	if signature := directories + 4*8; u32(directories-4) > 4 && signature+8 <= sections {
+		out.atLeast = max(out.atLeast, u32(signature)+u32(signature+4))
+	}
+	return out, nil
+}
+
+// readDatabaseHead reads the header of a compound file, the container of MSI:
+// https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-cfb
+func readDatabaseHead(head []byte) (installerFormat, error) {
+	out := installerFormat{kind: "msi", entrySize: 128}
+	if len(head) < 512 {
+		return out, errInstallerCut
+	}
+	shift := binary.LittleEndian.Uint16(head[30:])
+	if shift != 9 && shift != 12 {
+		return out, errors.New("it starts like an MSI file but is damaged")
+	}
+	// Sectors are counted from after the header, which takes one itself.
+	offset := func(sector uint32) int64 { return (int64(sector) + 1) << shift }
+	out.entryAt = offset(binary.LittleEndian.Uint32(head[48:]))
+	for at := 76; at < 512; at += 4 {
+		const lastSector = 0xfffffffa // higher numbers mark a place as unused
+		if sector := binary.LittleEndian.Uint32(head[at:]); sector <= lastSector {
+			out.atLeast = max(out.atLeast, offset(sector+1))
+		}
+	}
+	return out, nil
 }
 
 func (i *exeInstaller) describe() []string {
@@ -432,15 +573,15 @@ func (i *exeInstaller) describe() []string {
 // packagesWritable refuses a draft whose packages cannot change, and returns the
 // problems it has. Those about packages are no obstacle: a change to them is how
 // they get fixed.
-func (c *MicrosoftClient) packagesWritable(ctx context.Context, appID string) (problems string, err error) {
+func (c *MicrosoftClient) packagesWritable(ctx context.Context, appID string) (problems []ExeNote, err error) {
 	status, err := c.awaitExeReady(ctx, appID)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if !status.active && status.onlyPackageProblems() {
-		return exeProblems(status.notes), nil
+		return status.notes, nil
 	}
-	return "", status.refusal()
+	return nil, status.refusal()
 }
 
 // onlyPackageProblems tells whether the packages are all that is wrong.
@@ -512,11 +653,10 @@ func (c *MicrosoftClient) applyExePackage(ctx context.Context, payload exePayloa
 		return nil, err
 	}
 
-	w := &exePackageWrite{client: c, appID: payload.AppID, before: before, after: after, earlier: earlier}
+	w := &exePackageWrite{client: c, appID: payload.AppID, edit: edit, before: before, after: after, earlier: earlier}
 	if edit.Action == exePackageChange {
 		// Only the new values are sent, and the other packages keep their IDs.
-		i := slices.IndexFunc(before, func(p exePackage) bool { return p.ID == edit.ID })
-		_, err = c.exeCall(ctx, http.MethodPatch, payload.AppID, "/packages/"+url.PathEscape(edit.ID), edit.patch(before[i]), nil)
+		err = w.patch(ctx, edit.ID, edit.patch(w.former()))
 	} else {
 		err = w.replaceAll(ctx, after)
 	}
@@ -525,6 +665,7 @@ func (c *MicrosoftClient) applyExePackage(ctx context.Context, payload exePayloa
 	}
 	var status exeStatus
 	if err == nil {
+		w.saved = true
 		status, err = w.commit(ctx)
 	}
 	if err != nil {
@@ -533,7 +674,7 @@ func (c *MicrosoftClient) applyExePackage(ctx context.Context, payload exePayloa
 
 	detail := exeSaved(payload.AppID)
 	if problems := withoutSignatures(exeProblems(status.notes)); !status.IsReady && problems != "" {
-		detail += " It cannot be submitted yet, because Partner Center still reports: " + problems + "."
+		detail += " It cannot be submitted yet, because Partner Center reports: " + problems + "."
 	} else if !status.IsReady {
 		detail += " Partner Center is still processing the packages, which can fail: look at `rollout microsoft exe submission status --app " + payload.AppID + "` before you submit."
 	}
@@ -547,10 +688,49 @@ func (c *MicrosoftClient) applyExePackage(ctx context.Context, payload exePayloa
 type exePackageWrite struct {
 	client *MicrosoftClient
 	appID  string
+	edit   *exePackageEdit
 	// before and after are the packages without and with the change.
 	before, after []exePackage
+	// saved is set once Partner Center acknowledged the change.
+	saved bool
 	// earlier holds the problems that the packages already had.
-	earlier string
+	earlier []ExeNote
+}
+
+// former is the package to change, as it was.
+func (w *exePackageWrite) former() exePackage {
+	return w.before[slices.IndexFunc(w.before, func(p exePackage) bool { return p.ID == w.edit.ID })]
+}
+
+// patch changes some values of one package.
+func (w *exePackageWrite) patch(ctx context.Context, id string, values map[string]any) error {
+	_, err := w.client.exeCall(ctx, http.MethodPatch, w.appID, "/packages/"+url.PathEscape(id), values, nil)
+	return err
+}
+
+// rejected returns the problems that this change caused. Once the packages had
+// problems before, only one that names this package counts: fixing one of two
+// broken packages must not be undone because of the other.
+func (w *exePackageWrite) rejected(status exeStatus) string {
+	if status.IsReady {
+		return ""
+	}
+	if exeProblems(w.earlier) == "" {
+		return exeProblems(status.notes)
+	}
+	names := []string{w.edit.ID}
+	if w.edit.Installer != nil {
+		names = append(names, withoutQuery(w.edit.Installer.URL))
+	}
+	return exeProblems(slices.DeleteFunc(slices.Clone(status.notes), func(note ExeNote) bool {
+		named := slices.ContainsFunc(names, func(name string) bool { return mentions(note.Message+" "+note.Target, name) })
+		return !named || slices.Contains(w.earlier, note)
+	}))
+}
+
+// mentions tells whether a text holds a name that is not part of a longer one.
+func mentions(text, name string) bool {
+	return name != "" && regexp.MustCompile(`(?i)(^|[^a-z0-9-])`+regexp.QuoteMeta(name)+`($|[^a-z0-9-])`).MatchString(text)
 }
 
 // replaceAll saves a whole set of packages. The API gives them new IDs.
@@ -569,21 +749,19 @@ func (w *exePackageWrite) replaceAll(ctx context.Context, packages []exePackage)
 	return err
 }
 
-// commit makes the saved packages count, and checks what came of it. Problems
-// that were there before do not make it fail, or a draft with two broken
-// packages could never be repaired.
+// commit makes the saved packages count, and checks what came of it.
 func (w *exePackageWrite) commit(ctx context.Context) (exeStatus, error) {
 	if _, err := w.client.exeCall(ctx, http.MethodPost, w.appID, "/packages/commit", nil, nil); err != nil {
 		return exeStatus{}, err
 	}
-	status, err := w.client.awaitExeChange(ctx, w.appID, w.earlier)
+	status, err := w.client.awaitExeChange(ctx, w.appID, exeProblems(w.earlier))
 	if err != nil {
 		return status, err
 	}
 	if status.active {
 		return status, fmt.Errorf("submission %s was started in the meantime", status.SubmissionID)
 	}
-	if problems := exeProblems(status.notes); !status.IsReady && problems != "" && w.earlier == "" {
+	if problems := w.rejected(status); problems != "" {
 		return status, fmt.Errorf("the change was refused: %s", withoutSignatures(problems))
 	}
 	saved, err := w.client.exePackages(ctx, w.appID)
@@ -603,16 +781,36 @@ func (w *exePackageWrite) takeBack(ctx context.Context, cause error) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
 	defer cancel()
 	const check = "check them in Partner Center before you submit the draft"
-	// The API takes no change while it is still processing the last one.
-	_, _ = w.client.awaitExeReady(ctx, w.appID)
-	now, err := w.client.exePackages(ctx, w.appID)
-	if err != nil {
-		return fmt.Errorf("%w — what the packages in the draft are now is unknown (%v); %s", cause, err, check)
+	// A change whose answer was lost may still take effect, so a draft that looks
+	// unchanged is looked at again, and then left alone. One that was acknowledged
+	// is put back even so: it may only show once it is committed. The API takes no change while it is still
+	// processing the last one.
+	var now []exePackage
+	var err error
+	for attempt := 1; ; attempt++ {
+		_, _ = w.client.awaitExeReady(ctx, w.appID)
+		if now, err = w.client.exePackages(ctx, w.appID); err != nil {
+			return fmt.Errorf("%w — what the packages in the draft are now is unknown (%v); %s", cause, err, check)
+		}
+		if w.saved || !sameExePackages(w.before, now) {
+			break
+		}
+		if attempt >= microsoftPollAttempts || !sleepFor(ctx, microsoftPollInterval) {
+			return fmt.Errorf("%w — the packages in the draft are as they were, so nothing was put back; %s", cause, check)
+		}
 	}
-	if !sameExePackages(w.before, now) && !sameExePackages(w.after, now) {
+	if !sameExePackages(w.after, now) && !sameExePackages(w.before, now) {
 		return fmt.Errorf("%w — the packages in the draft are neither what they were nor what was sent, so they were left alone; %s", cause, check)
 	}
-	err = w.replaceAll(ctx, w.before)
+	if w.edit.Action == exePackageChange {
+		// The other packages are not touched, as on the way in.
+		if !slices.ContainsFunc(now, func(p exePackage) bool { return p.ID == w.edit.ID }) {
+			return fmt.Errorf("%w — the packages got new IDs, so they were not put back; %s", cause, check)
+		}
+		err = w.patch(ctx, w.edit.ID, w.edit.revert(w.former()))
+	} else {
+		err = w.replaceAll(ctx, w.before)
+	}
 	if err == nil {
 		_, err = w.client.exeCall(ctx, http.MethodPost, w.appID, "/packages/commit", nil, nil)
 	}
@@ -629,10 +827,10 @@ func (w *exePackageWrite) takeBack(ctx context.Context, cause error) error {
 		return fmt.Errorf("%w — the packages could not be put back (%v); %s", cause, err, check)
 	}
 	// Problems that the packages had before are part of how they were.
-	if problems := withoutSignatures(exeProblems(status.notes)); !status.IsReady && problems != "" && w.earlier == "" {
+	if problems := withoutSignatures(exeProblems(status.notes)); !status.IsReady && problems != "" && len(w.earlier) == 0 {
 		return fmt.Errorf("%w — the former packages were saved again, but Partner Center reports: %s; %s", cause, problems, check)
 	}
-	if !status.IsReady && w.earlier == "" {
+	if !status.IsReady && len(w.earlier) == 0 {
 		return fmt.Errorf("%w — the former packages were saved again, and Partner Center is still processing them; %s", cause, check)
 	}
 	return fmt.Errorf("%w — the packages were put back as they were", cause)

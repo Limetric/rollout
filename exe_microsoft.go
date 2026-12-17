@@ -72,8 +72,9 @@ type exeEnvelope struct {
 	ResponseData json.RawMessage `json:"responseData"`
 }
 
-// signedQueryPattern finds the query of an address inside a text.
-var signedQueryPattern = regexp.MustCompile(`(?i)(https?://[^\s"'<>?]+)\?[^\s"'<>]*`)
+// signedQueryPattern finds the query of an address inside a text. An apostrophe
+// can be part of an address, so it does not end one.
+var signedQueryPattern = regexp.MustCompile(`(?i)(https?://[^\s"<>?]+)\?[^\s"<>]*`)
 
 // withoutSignatures drops the query of every address in a text. Assets and
 // uploads are addressed by signed storage URLs, which must not end up in an

@@ -910,8 +910,8 @@ func (s *exeSubmission) describe() []string {
 		if pkg.ErrorsURL != "" {
 			out = append(out, "  error codes explained at: "+markHidden(withoutQuery(pkg.ErrorsURL), pkg.ErrorsURL))
 		}
-		if codes := strings.Join(pkg.returnCodes(), ", "); codes != "" {
-			out = append(out, "  return codes: "+markHidden(withoutSignatures(codes), codes))
+		if codes := pkg.returnCodes(func(address string) string { return markHidden(withoutQuery(address), address) }); len(codes) > 0 {
+			out = append(out, "  return codes: "+strings.Join(codes, ", "))
 		}
 	}
 	if len(s.packages) == 0 {

@@ -2,8 +2,12 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"os"
@@ -17,9 +21,48 @@ const (
 	exeURL    = "https://cdn.contoso.com/1.2/setup.exe"
 	msiURL    = "https://cdn.contoso.com/1.2/setup.msi"
 	secretURL = "https://cdn.contoso.com/1.2/setup.exe?key=s3cret"
-	exeBytes  = "MZ a program"
-	msiBytes  = "\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1 a database"
 )
+
+var exeBytes, msiBytes = testProgram(), testDatabase()
+
+// testProgram is a program with one section of 512 bytes and a signature of 8,
+// 1032 bytes in all.
+func testProgram() string {
+	b := make([]byte, 1032)
+	copy(b, "MZ")
+	b[0x3c] = 0x40
+	copy(b[0x40:], "PE\x00\x00")
+	const optional = 0x40 + 24
+	put := func(at int, value uint32) { binary.LittleEndian.PutUint32(b[at:], value) }
+	b[0x40+6], b[0x40+20], b[0x40+22] = 1, 240, 2
+	binary.LittleEndian.PutUint16(b[optional:], 0x20b)
+	put(optional+108, 16)
+	put(optional+112+32, 1024)
+	put(optional+112+36, 8)
+	put(optional+240+16, 512)
+	put(optional+240+20, 512)
+	return string(b)
+}
+
+// testDatabase is a container with the directory in its first sector and the
+// list of sectors in its second.
+func testDatabase() string {
+	b := make([]byte, 3*512)
+	copy(b, "\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1")
+	b[30] = 9
+	for at := 76; at < 512; at++ {
+		b[at] = 0xff
+	}
+	binary.LittleEndian.PutUint32(b[76:], 1)
+	copy(b[512+80:], msiClass)
+	return string(b)
+}
+
+func patched(file string, at int, with ...byte) []byte {
+	b := []byte(file)
+	copy(b[at:], with)
+	return b
+}
 
 // newPackagesFake is an app with an EXE for X64 and an MSI for Arm64. The EXE
 // has fields that rollout only passes on.
@@ -98,7 +141,7 @@ func TestExeSetPackage(t *testing.T) {
 	f := newPackagesFake(t)
 	other := f.packageTexts()[1]
 	res := previewExe(f, runExeUpdatePackage, setPackage)
-	for _, want := range []string{"Change package p1 (exe X64)", "→ " + exeURL, "EXE, 12 bytes, SHA-256 ", "stops there"} {
+	for _, want := range []string{"Change package p1 (exe X64)", "→ " + exeURL, "EXE, 1032 bytes, SHA-256 ", "stops there"} {
 		if !strings.Contains(res.Preview, want) {
 			t.Errorf("preview misses %q:\n%s", want, res.Preview)
 		}
@@ -136,7 +179,7 @@ func TestExeSetPackageFields(t *testing.T) {
 		"only the query": {
 			ExeUpdatePackageArgs{PackageID: "p1", InstallerParameters: "/S CONFIGURL=https://contoso.com/config?channel=0ther"},
 			map[string]any{"installerParameters": "/S CONFIGURL=https://contoso.com/config?channel=0ther"},
-			`it changes only after the "?"`,
+			`it changes only in the part that is not shown`,
 		},
 	}
 	for name, tc := range tests {
@@ -256,18 +299,19 @@ func TestExePackageRefusals(t *testing.T) {
 			f.draft.Packages = nil
 			return set(func(*ExeUpdatePackageArgs) {})(f)
 		}, "exe packages add"},
-		"plain HTTP":        {set(func(a *ExeUpdatePackageArgs) { a.URL = "http://cdn.contoso.com/a.exe?key=s3cret" }), "has to start with https://"},
-		"password":          {set(func(a *ExeUpdatePackageArgs) { a.URL = "https://me:s3cret@cdn.contoso.com/a.exe" }), "password"},
-		"space":             {set(func(a *ExeUpdatePackageArgs) { a.URL = "https://cdn.contoso.com/a.exe?key=x s3cret" }), "percent-encoded"},
-		"fragment":          {set(func(a *ExeUpdatePackageArgs) { a.URL = exeURL + "#x" }), `"#"`},
-		"architecture":      {set(func(a *ExeUpdatePackageArgs) { a.Architecture = "ia64" }), "use one of Neutral"},
-		"language":          {set(func(a *ExeUpdatePackageArgs) { a.Languages = []string{"English"} }), "not a language code"},
-		"error page":        {set(func(a *ExeUpdatePackageArgs) { a.ErrorCodesURL = "codes" }), "not a web address"},
-		"clear":             {set(func(a *ExeUpdatePackageArgs) { a.Clear = []string{"url"} }), "cannot be cleared"},
-		"set and cleared":   {set(func(a *ExeUpdatePackageArgs) { a.InstallerParameters, a.Clear = "/S", []string{"installer_parameters"} }), "both set and cleared"},
-		"not silent":        {set(func(a *ExeUpdatePackageArgs) { a.Clear = []string{"installer_parameters"} }), "--silent"},
-		"EXE without page":  {set(func(a *ExeUpdatePackageArgs) { a.PackageID = "p2" }), "--error-codes-url"},
-		"missing installer": {set(func(a *ExeUpdatePackageArgs) { a.URL = "https://cdn.contoso.com/none.exe?key=s3cret" }), "https://cdn.contoso.com/none.exe cannot be used: the server answered 404"},
+		"plain HTTP":               {set(func(a *ExeUpdatePackageArgs) { a.URL = "http://cdn.contoso.com/a.exe?key=s3cret" }), "has to start with https://"},
+		"password":                 {set(func(a *ExeUpdatePackageArgs) { a.URL = "https://me:s3cret@cdn.contoso.com/a.exe" }), "password"},
+		"space":                    {set(func(a *ExeUpdatePackageArgs) { a.URL = "https://cdn.contoso.com/a.exe?key=x s3cret" }), "percent-encoded"},
+		"fragment":                 {set(func(a *ExeUpdatePackageArgs) { a.URL = exeURL + "#x" }), `"#"`},
+		"architecture":             {set(func(a *ExeUpdatePackageArgs) { a.Architecture = "ia64" }), "use one of Neutral"},
+		"language":                 {set(func(a *ExeUpdatePackageArgs) { a.Languages = []string{"English"} }), "not a language code"},
+		"error page with a secret": {set(func(a *ExeUpdatePackageArgs) { a.ErrorCodesURL = "ftp://contoso.com/O'Brien?sig=s3cret" }), "not a web address"},
+		"error page":               {set(func(a *ExeUpdatePackageArgs) { a.ErrorCodesURL = "codes" }), "not a web address"},
+		"clear":                    {set(func(a *ExeUpdatePackageArgs) { a.Clear = []string{"url"} }), "cannot be cleared"},
+		"set and cleared":          {set(func(a *ExeUpdatePackageArgs) { a.InstallerParameters, a.Clear = "/S", []string{"installer_parameters"} }), "both set and cleared"},
+		"not silent":               {set(func(a *ExeUpdatePackageArgs) { a.Clear = []string{"installer_parameters"} }), "--silent"},
+		"EXE without page":         {set(func(a *ExeUpdatePackageArgs) { a.PackageID = "p2" }), "--error-codes-url"},
+		"missing installer":        {set(func(a *ExeUpdatePackageArgs) { a.URL = "https://cdn.contoso.com/none.exe?key=s3cret" }), "https://cdn.contoso.com/none.exe cannot be used: the server answered 404"},
 		"web page": {func(f *exeFake) error {
 			f.installers[exeURL] = []byte("<html>")
 			return set(func(*ExeUpdatePackageArgs) {})(f)
@@ -359,7 +403,7 @@ func TestExePackageConfirmRefusesStalePreview(t *testing.T) {
 		change func(f *exeFake)
 		want   string
 	}{
-		"installer replaced":    {func(f *exeFake) { f.installers[exeURL] = []byte("MZ something else") }, "changed since the preview"},
+		"installer replaced":    {func(f *exeFake) { f.installers[exeURL] = patched(exeBytes, 600, 1) }, "changed since the preview"},
 		"installer gone":        {func(f *exeFake) { delete(f.installers, exeURL) }, "answered 404 (Not Found) — nothing was changed"},
 		"other package changed": {func(f *exeFake) { f.draft.Packages[1]["packageUrl"] = "https://contoso.com/new.msi" }, "the packages changed"},
 		"unknown field changed": {func(f *exeFake) { f.draft.Packages[0]["futureField"] = "new" }, "the packages changed"},
@@ -401,7 +445,7 @@ func TestExePackageFailures(t *testing.T) {
 		}
 	}
 	lost := func(f *exeFake, w http.ResponseWriter) { w.WriteHeader(http.StatusBadGateway) }
-	undo := []string{"PATCH /packages/p1", "POST /packages/commit", "PUT /packages", "POST /packages/commit"}
+	undo := []string{"PATCH /packages/p1", "POST /packages/commit", "PATCH /packages/p1", "POST /packages/commit"}
 	tests := map[string]struct {
 		setup func(*exeFake)
 		want  string
@@ -415,6 +459,26 @@ func TestExePackageFailures(t *testing.T) {
 			f.draft.Packages[0]["packageUrl"] = secretURL
 			lost(f, w)
 		}), "put back as they were", []string{undo[0], undo[2], undo[3]}, false},
+		"answer lost and nothing done": {once("PATCH /packages/p1", lost), "are as they were, so nothing was put back", undo[:1], false},
+		"answer lost and done later": {func(f *exeFake) {
+			reads := 0
+			f.intercept = func(w http.ResponseWriter, _ *http.Request, call string) bool {
+				if call == "PATCH /packages/p1" && len(f.calls) == 1 {
+					lost(f, w)
+					return true
+				}
+				if call == "GET /packages" && len(f.calls) == 1 {
+					if reads++; reads == 3 {
+						f.draft.Packages[0]["packageUrl"] = secretURL
+					}
+				}
+				return false
+			}
+		}, "put back as they were", []string{undo[0], undo[2], undo[3]}, false},
+		"new IDs": {once("POST /packages/commit", func(f *exeFake, w http.ResponseWriter) {
+			f.draft.Packages[0]["packageId"] = "p7"
+			refuseExe(w, "not now")
+		}), "got new IDs", undo[:2], true},
 		"commit refused": {once("POST /packages/commit", func(_ *exeFake, w http.ResponseWriter) { refuseExe(w, "not now") }), "not now — the packages were put back", undo, false},
 		"commit lost":    {once("POST /packages/commit", lost), "put back as they were", undo, false},
 		"installer rejected": {func(f *exeFake) {
@@ -456,7 +520,7 @@ func TestExePackageFailures(t *testing.T) {
 		}), "left alone", undo[:2], true},
 		"undo refused": {func(f *exeFake) {
 			f.intercept = func(w http.ResponseWriter, _ *http.Request, call string) bool {
-				if call != "POST /packages/commit" && call != "PUT /packages" {
+				if call != "POST /packages/commit" && (call != "PATCH /packages/p1" || len(f.calls) == 1) {
 					return false
 				}
 				refuseExe(w, "not now")
@@ -502,6 +566,161 @@ func TestExePackageFailures(t *testing.T) {
 	}
 }
 
+// A draft whose packages already had a problem can still get a new one.
+func TestExePackageNewProblemInABrokenDraft(t *testing.T) {
+	const old = `{"code":"packageuploaderror","message":"p2 cannot be downloaded"}`
+	tests := map[string]struct {
+		after    string // problems after the commit
+		rejected bool
+	}{
+		"names the package":       {old + `,{"code":"packageuploaderror","message":"package P1 failed"}`, true},
+		"names the address":       {`{"code":"packageuploaderror","message":"cannot download https://cdn.contoso.com/1.2/setup.exe?key=s3cret"}`, true},
+		"only the old one":        {old, false},
+		"names the other package": {`{"code":"packageuploaderror","message":"p2 timed out, like p10"}`, false},
+		"names nothing":           {`{"code":"packageuploaderror","message":"upload failed"}`, false},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			f := newPackagesFake(t)
+			f.ready, f.problems = false, "["+old+"]"
+			args := setPackage
+			args.URL = secretURL
+			res := previewExe(f, runExeUpdatePackage, args)
+			before := f.packageTexts()
+			f.intercept = func(_ http.ResponseWriter, _ *http.Request, call string) bool {
+				if call == "POST /packages/commit" {
+					f.problems = "[" + tc.after + "]"
+					if len(f.calls) > 2 {
+						f.problems = "[" + old + "]"
+					}
+				}
+				return false
+			}
+			done, err := f.confirm(res.ConfirmToken)
+			if tc.rejected {
+				if err == nil || !strings.Contains(err.Error(), "refused: ") || !strings.Contains(err.Error(), "put back as they were") || !slices.Equal(before, f.packageTexts()) {
+					t.Errorf("confirm = %v, packages %v", err, f.packageTexts())
+				}
+			} else if err != nil || !strings.Contains(done.Detail, "cannot be submitted yet") {
+				t.Errorf("confirm = %+v, %v", done, err)
+			}
+			if err != nil && strings.Contains(err.Error(), "s3cret") || strings.Contains(done.Detail, "s3cret") {
+				t.Errorf("a secret is shown: %v %v", done, err)
+			}
+		})
+	}
+}
+
+// Taking back an added or deleted package needs the whole list again.
+func TestExeAddPackageIsTakenBack(t *testing.T) {
+	f := newPackagesFake(t)
+	before := f.packageTexts()
+	res := previewExe(f, runExeAddPackage, addPackage)
+	f.intercept = func(w http.ResponseWriter, _ *http.Request, call string) bool {
+		if call != "POST /packages/commit" || len(f.calls) > 2 {
+			return false
+		}
+		refuseExe(w, "not now")
+		return true
+	}
+	if _, err := f.confirm(res.ConfirmToken); err == nil || !strings.Contains(err.Error(), "put back as they were") {
+		t.Errorf("error = %v", err)
+	}
+	f.wantCalls("PUT /packages", "POST /packages/commit", "PUT /packages", "POST /packages/commit")
+	if after := f.packageTexts(); !slices.Equal(before, after) {
+		t.Errorf("packages = %v", after)
+	}
+}
+
+// Nothing says that a read shows what was saved but not committed.
+func TestExePackageTakesBackWhatItCannotSee(t *testing.T) {
+	f := newPackagesFake(t)
+	res := previewExe(f, runExeUpdatePackage, setPackage)
+	f.intercept = func(w http.ResponseWriter, _ *http.Request, call string) bool {
+		switch {
+		case call == "PATCH /packages/p1" && len(f.calls) == 1:
+			f.ok(w, nil) // acknowledged, and not shown
+			return true
+		case call == "POST /packages/commit" && len(f.calls) == 2:
+			refuseExe(w, "not now")
+			return true
+		}
+		return false
+	}
+	if _, err := f.confirm(res.ConfirmToken); err == nil || !strings.Contains(err.Error(), "put back as they were") {
+		t.Errorf("error = %v", err)
+	}
+	f.wantCalls("PATCH /packages/p1", "POST /packages/commit", "PATCH /packages/p1", "POST /packages/commit")
+	if got := f.bodies[2]; len(got) != 1 || got["packageUrl"] != "https://contoso.com/setup.exe?token=s3cret" {
+		t.Errorf("sent %v, want only the former address", got)
+	}
+}
+
+func TestExeInstallerFormats(t *testing.T) {
+	const pe, optional = 0x40, 0x40 + 24
+	padded := func(file []byte) []byte { return append(file, make([]byte, installerHeadBytes)...) }
+	tests := map[string]struct {
+		file []byte
+		want string // empty means that the file is fine
+	}{
+		"program":              {[]byte(exeBytes), ""},
+		"database":             {[]byte(msiBytes), ""},
+		"larger than its head": {padded([]byte(exeBytes)), ""},
+		"unsigned":             {patched(exeBytes, optional+112+32, 0, 0, 0, 0, 0, 0, 0, 0)[:1024], ""},
+		"only the first bytes": {[]byte("MZ"), "its end is missing"},
+		"no PE header":         {[]byte(exeBytes[:pe]), "its end is missing"},
+		"no sections":          {[]byte(exeBytes[:optional+100]), "its end is missing"},
+		"half a section":       {[]byte(exeBytes[:700]), "its end is missing"},
+		"no signature":         {[]byte(exeBytes[:1024]), "its end is missing"},
+		"DOS program":          {patched(exeBytes, pe, 'N', 'E'), "not a Windows program"},
+		"header out of reach":  {padded(patched(exeBytes, 0x3c, 0xff, 0xff, 0xff, 0x7f)), "not a Windows program"},
+		"library":              {patched(exeBytes, pe+23, 0x20), "not a Windows program"},
+		"unknown program":      {patched(exeBytes, optional, 0, 0), "not a Windows program"},
+		"no data directories":  {patched(exeBytes, pe+20, 2, 0), "not a Windows program"},
+		"half a header":        {[]byte(msiBytes[:100]), "its end is missing"},
+		"half a directory":     {[]byte(msiBytes[:600]), "its end is missing"},
+		"no sector list":       {[]byte(msiBytes[:1024]), "its end is missing"},
+		"directory missing":    {patched(msiBytes, 48, 0xfe, 0xff, 0xff, 0xff), "its end is missing"},
+		"odd sectors":          {patched(msiBytes, 30, 99), "damaged"},
+		"Word document":        {patched(msiBytes, 512+80, 6, 9, 2), "holds something else"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			f := newPackagesFake(t)
+			f.installers[exeURL] = tc.file
+			found, err := f.client.fetchInstaller(t.Context(), exeURL)
+			if tc.want != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Errorf("installer = %+v, %v; want %q", found, err, tc.want)
+				}
+				return
+			}
+			if sum := sha256.Sum256(tc.file); err != nil || found.Size != int64(len(tc.file)) || found.SHA256 != hex.EncodeToString(sum[:]) {
+				t.Errorf("installer = %+v, %v", found, err)
+			}
+		})
+	}
+}
+
+// An apostrophe is allowed in an address.
+func TestExePackageHidesOddAddresses(t *testing.T) {
+	const odd = "https://contoso.com/O'Brien/codes?sig=it's-s3cret"
+	f := newPackagesFake(t)
+	f.draft.Packages[0]["errorDetails"].([]any)[0].(map[string]any)["errorScenarioDetails"].([]any)[0].(map[string]any)["errorUrl"] = odd
+	res := previewExe(f, runExeUpdatePackage, ExeUpdatePackageArgs{AppID: testExeID, PackageID: "p1", ErrorCodesURL: odd, InstallerParameters: "/S URL='" + odd + "'"})
+	if strings.Contains(res.Preview, "s3cret") || !strings.Contains(res.Preview, "https://contoso.com/O'Brien/codes (") {
+		t.Errorf("preview:\n%s", res.Preview)
+	}
+	if done := f.mustApply(res.ConfirmToken); strings.Contains(fmt.Sprint(done), "s3cret") {
+		t.Errorf("confirm = %+v", done)
+	}
+	read, err := runExePackages(t.Context(), f.client, ExePackagesArgs{AppID: testExeID})
+	submit := previewExe(f, runExeSubmit, ExeSubmitArgs{AppID: testExeID})
+	if text := fmt.Sprint(read, submit); err != nil || strings.Contains(text, "s3cret") {
+		t.Errorf("shown: %s, %v", text, err)
+	}
+}
+
 func TestExePackageWriteOutlivesItsContext(t *testing.T) {
 	f := newPackagesFake(t)
 	res := previewExe(f, runExeUpdatePackage, setPackage)
@@ -536,8 +755,8 @@ func TestExePackageStatusAfterwards(t *testing.T) {
 		"processed in time":  {"", "", true, 3, "Nothing was submitted", "still"},
 		"still processing":   {"", "", true, exePollAttempts + 5, "still processing the packages", "reports"},
 		"repaired":           {broken, "", true, 2, "Nothing was submitted", "still"},
-		"not repaired":       {broken, broken, false, 0, "still reports: p1 cannot be downloaded", "processing"},
-		"another one broken": {broken, strings.ReplaceAll(broken, "p1", "p2"), false, 0, "still reports: p2 cannot", "processing"},
+		"not repaired":       {broken, broken, false, 0, "Center reports: p1 cannot be downloaded", "processing"},
+		"another one broken": {broken, strings.ReplaceAll(broken, "p1", "p2"), false, 0, "Center reports: p2 cannot", "processing"},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {

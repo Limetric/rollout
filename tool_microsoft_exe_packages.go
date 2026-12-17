@@ -53,15 +53,12 @@ func runExePackages(ctx context.Context, c *MicrosoftClient, args ExePackagesArg
 	}
 	out := ExePackagesResult{ExeDraftState: state, Packages: []ExePackage{}}
 	for _, pkg := range packages {
-		item := ExePackage{
-			PackageID: pkg.ID, URL: withoutQueries(pkg.URL), Type: strings.ToLower(pkg.Type), Architecture: strings.Join(pkg.Architectures, ", "),
+		out.Packages = append(out.Packages, ExePackage{
+			PackageID: pkg.ID, URL: shownAddress(pkg.URL), Type: strings.ToLower(pkg.Type), Architecture: strings.Join(pkg.Architectures, ", "),
 			Languages: append([]string{}, pkg.Languages...), Silent: pkg.Silent,
-			InstallerParameters: withoutQueries(pkg.Parameters), ErrorCodesURL: withoutQueries(pkg.ErrorsURL),
-		}
-		for _, code := range pkg.returnCodes() {
-			item.ReturnCodes = append(item.ReturnCodes, withoutQueries(code))
-		}
-		out.Packages = append(out.Packages, item)
+			InstallerParameters: withoutQueries(pkg.Parameters), ErrorCodesURL: shownAddress(pkg.ErrorsURL),
+			ReturnCodes: pkg.returnCodes(shownAddress),
+		})
 	}
 	return out, nil
 }

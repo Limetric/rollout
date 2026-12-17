@@ -541,8 +541,8 @@ an installer that:
   or `--silent` when it needs none.
 - for an EXE, has a page that explains its error codes (`--error-codes-url`).
 
-`rollout` downloads a new installer for the preview, checks that it is an EXE or
-MSI file, and shows its size and SHA-256. It downloads it again when you confirm
+`rollout` downloads a new installer for the preview, checks that it is a complete
+EXE or MSI file, and shows its size and SHA-256. It downloads it again when you confirm
 and stops if the file is different. It does not check the signature or the
 architecture. The part of an address after the `?` is sent but never shown.
 
@@ -550,7 +550,9 @@ Partner Center downloads the installer after you confirm. That can take longer
 than `rollout` waits, so look at `exe submission status` before you submit. If
 Partner Center rejects the installer while `rollout` is waiting, the former
 packages are put back. If it does so later, correct the address with
-`exe packages set`.
+`exe packages set`. When another installer already had a problem, the change is
+only put back if Partner Center names the installer you changed. Otherwise it
+stays, and the result lists what Partner Center reports.
 
 Adding or deleting an installer gives the others new IDs. The meanings of the
 installer's return codes are shown and kept, but only Partner Center can change
