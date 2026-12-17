@@ -341,6 +341,8 @@ type exeInstaller struct {
 	SHA256 string `json:"sha256"`
 	// Redirect is the host that the address led on to, if any.
 	Redirect string `json:"redirect,omitempty"`
+	// Unchecked is set for an MSI file that could not be stored to check it.
+	Unchecked bool `json:"unchecked,omitempty"`
 }
 
 func checkInstallerURL(address string) error {
@@ -430,20 +432,21 @@ func (c *MicrosoftClient) fetchInstallerOnce(ctx context.Context, address string
 	// it is stored for as long as it takes to look at it.
 	sum := sha256.New()
 	target := io.Writer(sum)
-	var stored *os.File
+	var stored *scratchFile
 	if format.kind == "msi" {
-		if stored, err = os.CreateTemp("", "rollout-*.msi"); err != nil {
-			return nil, http.StatusBadRequest, "", fmt.Errorf("store it for a look: %w", err)
-		}
-		defer func() { _ = errors.Join(stored.Close(), os.Remove(stored.Name())) }()
+		stored = newScratchFile()
+		defer stored.remove()
 		target = io.MultiWriter(sum, stored)
 	}
 	if found.Size, err = io.Copy(target, body); err != nil {
 		return nil, 0, "", fmt.Errorf("the download failed: %w", err)
 	}
-	if stored != nil {
-		err = checkDatabase(stored, found.Size)
-	} else if found.Size < format.atLeast {
+	switch {
+	case stored != nil && stored.file == nil:
+		found.Unchecked = true
+	case stored != nil:
+		err = checkDatabase(stored.file, found.Size)
+	case found.Size < format.atLeast:
 		err = errInstallerCut
 	}
 	if err != nil {
@@ -451,6 +454,44 @@ func (c *MicrosoftClient) fetchInstallerOnce(ctx context.Context, address string
 	}
 	found.SHA256 = hex.EncodeToString(sum.Sum(nil))
 	return found, resp.StatusCode, "", nil
+}
+
+// maxScratchBytes keeps a large file from filling the temporary directory.
+var maxScratchBytes int64 = 256 << 20
+
+// scratchFile is a temporary file that gives up, and frees its space, when the
+// data gets too large or cannot be stored. Writing to it never fails, because
+// the download that fills it is still worth finishing. file is nil then.
+type scratchFile struct {
+	file *os.File
+	size int64
+}
+
+func newScratchFile() *scratchFile {
+	file, err := os.CreateTemp("", "rollout-*.msi")
+	if err != nil {
+		return &scratchFile{}
+	}
+	return &scratchFile{file: file}
+}
+
+func (s *scratchFile) Write(data []byte) (int, error) {
+	if s.file != nil {
+		s.size += int64(len(data))
+		if s.size > maxScratchBytes {
+			s.remove()
+		} else if _, err := s.file.Write(data); err != nil {
+			s.remove()
+		}
+	}
+	return len(data), nil
+}
+
+func (s *scratchFile) remove() {
+	if s.file != nil {
+		_ = errors.Join(s.file.Close(), os.Remove(s.file.Name()))
+		s.file = nil
+	}
 }
 
 // installerHeadBytes is enough for every header of an EXE file.
@@ -573,12 +614,22 @@ func checkDatabase(file io.ReaderAt, size int64) error {
 	// sectors the others. The table has one number for each sector of the file.
 	const lastSector, unused = 0xfffffffa, 0xffffffff
 	last, tables := int64(-1), int64(0)
+	// Each of these sectors has one use, so a second one means damage, and could
+	// make the search endless.
+	seen := map[uint32]bool{}
+	visit := func(number uint32) ([]uint32, error) {
+		if seen[number] {
+			return nil, damaged
+		}
+		seen[number] = true
+		return read(offset(number), sector)
+	}
 	scan := func(list []uint32) error {
 		for _, number := range list {
 			if number > lastSector {
 				continue
 			}
-			table, err := read(offset(number), sector)
+			table, err := visit(number)
 			if err != nil {
 				return err
 			}
@@ -594,11 +645,8 @@ func checkDatabase(file io.ReaderAt, size int64) error {
 	if err := scan(header[19:]); err != nil {
 		return err
 	}
-	for next, seen := header[17], int64(0); next <= lastSector; seen++ {
-		if seen > size/sector {
-			return damaged // it goes in circles
-		}
-		list, err := read(offset(next), sector)
+	for next := header[17]; next <= lastSector; {
+		list, err := visit(next)
 		if err != nil {
 			return err
 		}
@@ -618,6 +666,9 @@ func checkDatabase(file io.ReaderAt, size int64) error {
 
 func (i *exeInstaller) describe() []string {
 	out := []string{fmt.Sprintf("installer: %s, %d bytes, SHA-256 %s", strings.ToUpper(i.Type), i.Size, i.SHA256)}
+	if i.Unchecked {
+		out = append(out, "warning: the file could not be stored in the temporary directory, or is too large for that, so rollout did not check that it is complete")
+	}
 	if i.Redirect != "" {
 		out = append(out, "warning: the address redirects to "+i.Redirect+"; Microsoft asks for a direct link")
 	}

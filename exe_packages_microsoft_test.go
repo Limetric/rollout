@@ -706,6 +706,7 @@ func TestExeInstallerFormats(t *testing.T) {
 		"chain in circles":     {chained(2, 2), "damaged"},
 		"chain out of reach":   {chained(9, 2), "its end is missing"},
 		"used sector missing":  {patched(msiBytes, 1024+8, 0xfe, 0xff, 0xff, 0xff), "its end is missing"},
+		"table listed twice":   {patched(msiBytes, 80, 1, 0, 0, 0), "damaged"},
 		"half a sector":        {[]byte(msiBytes + msiBytes[1024:1300])[:1024+300], "its end is missing"},
 		"no table":             {patched(msiBytes, 76, 0xff, 0xff, 0xff, 0xff), "damaged"},
 		"program":              {[]byte(exeBytes), ""},
@@ -744,6 +745,56 @@ func TestExeInstallerFormats(t *testing.T) {
 				t.Errorf("installer = %+v, %v", found, err)
 			}
 		})
+	}
+}
+
+// A file that cannot be stored is still hashed, and the preview says what was
+// not checked.
+func TestExeInstallerThatCannotBeStored(t *testing.T) {
+	tests := map[string]func(t *testing.T){
+		"too large": func(t *testing.T) {
+			original := maxScratchBytes
+			maxScratchBytes = 1000
+			t.Cleanup(func() { maxScratchBytes = original })
+		},
+		"no directory": func(t *testing.T) {
+			gone := filepath.Join(t.TempDir(), "gone")
+			t.Setenv("TMPDIR", gone)
+			t.Setenv("TMP", gone)
+		},
+		"just fits": nil,
+	}
+	for name, setup := range tests {
+		t.Run(name, func(t *testing.T) {
+			f := newPackagesFake(t)
+			dir := t.TempDir()
+			t.Setenv("TMPDIR", dir)
+			t.Setenv("TMP", dir)
+			if setup != nil {
+				setup(t)
+			}
+			res := previewExe(f, runExeAddPackage, addPackage)
+			sum := sha256.Sum256([]byte(msiBytes))
+			if !strings.Contains(res.Preview, "1536 bytes, SHA-256 "+hex.EncodeToString(sum[:])) || strings.Contains(res.Preview, "did not check") != (setup != nil) {
+				t.Errorf("preview:\n%s", res.Preview)
+			}
+			f.mustApply(res.ConfirmToken)
+			if left, err := os.ReadDir(dir); err != nil || len(left) > 0 {
+				t.Errorf("left behind: %v, %v", left, err)
+			}
+		})
+	}
+}
+
+func TestScratchFileGivesUpOnAFullDisk(t *testing.T) {
+	s := newScratchFile()
+	name := s.file.Name()
+	_ = s.file.Close() // writing fails from here on
+	if n, err := s.Write([]byte("data")); n != 4 || err != nil || s.file != nil {
+		t.Errorf("write = %d, %v with file %v", n, err, s.file)
+	}
+	if _, err := os.Stat(name); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the file is still there: %v", err)
 	}
 }
 
