@@ -449,8 +449,8 @@ unless the user has the CSV they mean to publish.
 
 `rollout microsoft …` talks to Partner Center. It edits the listings, images,
 trailers, properties and packages of packaged (MSIX) apps. MSI and EXE apps work
-differently; see below. Prices and the installers of MSI and EXE apps are not
-supported yet, so point the user to Partner Center for those.
+differently; see below. Prices are not supported yet, so point the user to
+Partner Center for those.
 
 ```bash
 rollout doctor microsoft               # is the sign-in working?
@@ -499,6 +499,8 @@ seller ID has to be configured. `microsoft apps` may not list these apps.
 app=12345678-1234-1234-1234-123456789012
 rollout microsoft exe details --app $app
 rollout microsoft exe listing set --app $app --locale en-us --release-notes "Faster startup"
+rollout microsoft exe packages --app $app    # installers and their IDs
+rollout microsoft exe packages set --app $app --package <id> --url https://www.contoso.com/downloads/1.2/setup.exe
 rollout microsoft exe submission submit --app $app
 ```
 
@@ -508,7 +510,13 @@ rollout microsoft exe submission submit --app $app
 - **`submission submit` sends the whole draft**, including changes made in
   Partner Center. Show the user the full preview, and submit only when they ask
   for it. It takes two confirmations.
-- If an error says the draft could not be put back, tell the user what it names
+- **The user hosts the installers.** `exe packages set` needs an `https://`
+  address with the version in it, and the file behind it must never change. Never
+  make up an address. The IDs change after `packages add` and `packages delete`,
+  so read them again.
+- Partner Center downloads the installer after you confirm. Check that `exe
+  submission status` says `ready_to_submit` before you submit.
+- If an error says something could not be put back, tell the user what it names
   and do not submit.
 
 If the sign-in is missing, ask the
@@ -532,7 +540,7 @@ Every command below is `rollout play <command>`; the shared ones (`confirm`,
 `microsoft listing`, `microsoft images`, `microsoft trailers`,
 `microsoft details`, `microsoft packages`, `microsoft rollout`,
 `microsoft flights`, `microsoft submission status`, `microsoft exe listing`,
-`microsoft exe images`, `microsoft exe details`,
+`microsoft exe images`, `microsoft exe details`, `microsoft exe packages`,
 `microsoft exe submission status`.
 
 **Microsoft Store writes** (preview then confirm): `microsoft listing set`,
@@ -546,7 +554,9 @@ Every command below is `rollout play <command>`; the shared ones (`confirm`,
 `microsoft exe listing set`,
 `microsoft exe listing sync`, `microsoft exe images upload`,
 `microsoft exe images reorder`, `microsoft exe images delete`,
-`microsoft exe details set`, `microsoft exe submission submit`.
+`microsoft exe details set`, `microsoft exe packages add`,
+`microsoft exe packages set`, `microsoft exe packages delete`,
+`microsoft exe submission submit`.
 
 **Writes** (preview then confirm): `upload`, `release create`, `release update`,
 `release halt`, `release resume`, `release complete`, `promote`, `testers set`,

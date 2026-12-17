@@ -20,9 +20,9 @@ JSON input schema from the `Args` struct by reflection.
 
 Every app store lives in its own namespace: `rollout <platform> <command>` on
 the CLI, `<platform>_<tool>` over MCP. **Google Play is the complete platform
-today**; the Microsoft Store (`microsoft`) covers the listings, media and properties
-of packaged apps and of MSI and EXE apps, which have an API of their own, plus
-the packages, gradual rollouts and package flights of packaged apps.
+today**; the Microsoft Store (`microsoft`) covers the listings, media,
+properties and packages of packaged apps and of MSI and EXE apps, which have an
+API of their own, plus the gradual rollouts and package flights of packaged apps.
 App Store Connect is the obvious next one, and the registry exists so it is a
 `platform_*.go` away. Shared infrastructure — `login`, `doctor`, `config`,
 `confirm`, `audit`, `mcp`, `version` — is unnamespaced but platform-aware
@@ -138,6 +138,8 @@ Microsoft Store provider:
   the shape of a packaged submission, so both use the same edits.
 - `exe_write_microsoft.go` — saves edits step by step, each with its undo, and
   submits the draft as a separate operation.
+- `exe_packages_microsoft.go` — the installers in that draft, which the publisher
+  hosts. An installer is downloaded and hashed at preview and again on confirm.
 - `login_microsoft.go` / `doctor_microsoft.go` — `rollout login microsoft` and
   the live checks.
 - `tool_microsoft_*.go` — one file per tool, as for Play.

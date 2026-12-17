@@ -124,6 +124,7 @@ var (
 
 func checkWebAddress(name, value string) error {
 	if u, err := url.Parse(value); err != nil || u.Host == "" || u.Scheme != "https" && u.Scheme != "http" {
+		value, _, _ = strings.Cut(value, "?") // what follows may be a secret
 		return fmt.Errorf("%s %q is not a web address such as https://example.com", name, value)
 	}
 	return nil

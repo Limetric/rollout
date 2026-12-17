@@ -24,12 +24,13 @@ import (
 // compared at the end. Submitting is separate, and the only final step.
 
 const (
-	dispatchExeDraft  = "exe-draft"
-	dispatchExeSubmit = "exe-submit"
+	dispatchExeDraft   = "exe-draft"
+	dispatchExePackage = "exe-package"
+	dispatchExeSubmit  = "exe-submit"
 )
 
 // exePayload is the staged intent: the edits, and the draft they were previewed
-// against. A submission has no edits.
+// against. A submission has no edits, and a change to the packages has its own.
 type exePayload struct {
 	TenantID string         `json:"tenant_id"`
 	ClientID string         `json:"client_id"`
@@ -37,12 +38,14 @@ type exePayload struct {
 	AppID    string         `json:"app_id"`
 	Digest   string         `json:"digest"`
 	Edits    microsoftEdits `json:"edits"`
+	// Package is a change to the packages. Digest covers only those then.
+	Package *exePackageEdit `json:"package,omitempty"`
 }
 
-func (c *MicrosoftClient) exePayload(appID, digest string, edits microsoftEdits) (json.RawMessage, error) {
+func (c *MicrosoftClient) exePayload(appID, digest string, edits microsoftEdits, pkg *exePackageEdit) (json.RawMessage, error) {
 	data, err := json.Marshal(exePayload{
 		TenantID: c.cfg.TenantID, ClientID: c.cfg.ClientID, SellerID: c.cfg.SellerID,
-		AppID: appID, Digest: digest, Edits: edits,
+		AppID: appID, Digest: digest, Edits: edits, Package: pkg,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("encode the staged write: %w", err)
@@ -56,6 +59,13 @@ func (c *MicrosoftClient) checkExeAccount(p exePayload) error {
 		return errors.New("this was previewed with a different Partner Center sign-in or seller ID" + exeStale)
 	}
 	return nil
+}
+
+const exeDraftNote = "Confirming saves this in the app's draft, which Partner Center shows too, and stops there: customers see it only after the draft is submitted and certified."
+
+// exeSaved is what a finished change to the draft reports.
+func exeSaved(appID string) string {
+	return "Saved in the draft. Nothing was submitted: when the draft is complete, send it to certification with `rollout microsoft exe submission submit --app " + appID + "`."
 }
 
 const exeStale = " — nothing was changed; run the command again for a fresh preview"
@@ -158,7 +168,7 @@ func (c *MicrosoftClient) previewExeWrite(tool, appID, heading string, draft *ex
 	if err != nil {
 		return WriteResult{}, err
 	}
-	payload, err := c.exePayload(appID, digest, edits)
+	payload, err := c.exePayload(appID, digest, edits, nil)
 	if err != nil {
 		return WriteResult{}, err
 	}
@@ -173,7 +183,7 @@ func (c *MicrosoftClient) previewExeWrite(tool, appID, heading string, draft *ex
 	p, err := stageWrite(pendingWrite{
 		Platform: microsoftPlatformName, Tool: tool, PackageName: appID,
 		Summary: summary.String(), Dispatch: dispatchExeDraft, Payload: payload,
-		ApplyNote:      "Confirming saves this in the app's draft, which Partner Center shows too, and stops there: customers see it only after the draft is submitted and certified.",
+		ApplyNote:      exeDraftNote,
 		ScopedDelete:   scopedDelete,
 		RequiresDouble: edits.dropsMedia(draft.content),
 	})
@@ -239,7 +249,7 @@ func (c *MicrosoftClient) applyExeDraft(ctx context.Context, payload exePayload)
 	if err != nil {
 		return nil, w.takeBack(ctx, err)
 	}
-	detail := "Saved in the draft. Nothing was submitted: when the draft is complete, send it to certification with `rollout microsoft exe submission submit --app " + payload.AppID + "`."
+	detail := exeSaved(payload.AppID)
 	if !status.IsReady {
 		detail += " Partner Center is still processing the change."
 	}
@@ -831,16 +841,17 @@ func (c *MicrosoftClient) readExeSubmission(ctx context.Context, appID string) (
 		return nil, err
 	}
 	var out exeSubmission
-	unknown := map[string]string{}
 	err := allAtOnce(
 		func() (err error) { out.draft, err = c.readExeDraft(ctx, appID); return err },
-		func() (err error) { out.packages, err = c.exePackages(ctx, appID, unknown); return err },
+		func() (err error) { out.packages, err = c.exePackages(ctx, appID); return err },
 		func() (err error) { out.status, err = c.exeStatus(ctx, appID); return err },
 	)
 	if err != nil {
 		return nil, err
 	}
-	maps.Copy(out.draft.unknown, unknown)
+	if err := noteUnknownInPackages(out.draft.unknown, out.packages); err != nil {
+		return nil, err
+	}
 	return &out, nil
 }
 
@@ -898,6 +909,9 @@ func (s *exeSubmission) describe() []string {
 			fmt.Sprintf("  silent without arguments: %t; installer arguments: %s", pkg.Silent, orNone(markHidden(withoutSignatures(pkg.Parameters), pkg.Parameters))))
 		if pkg.ErrorsURL != "" {
 			out = append(out, "  error codes explained at: "+markHidden(withoutQuery(pkg.ErrorsURL), pkg.ErrorsURL))
+		}
+		if codes := pkg.returnCodes(func(address string) string { return markHidden(withoutQuery(address), address) }); len(codes) > 0 {
+			out = append(out, "  return codes: "+strings.Join(codes, ", "))
 		}
 	}
 	if len(s.packages) == 0 {

@@ -72,8 +72,9 @@ type exeEnvelope struct {
 	ResponseData json.RawMessage `json:"responseData"`
 }
 
-// signedQueryPattern finds the query of an address inside a text.
-var signedQueryPattern = regexp.MustCompile(`(https?://[^\s"'<>?]+)\?[^\s"'<>]*`)
+// signedQueryPattern finds the query of an address inside a text. An apostrophe
+// can be part of an address, so it does not end one.
+var signedQueryPattern = regexp.MustCompile(`(?i)(https?://[^\s"<>?]+)\?[^\s"<>]*`)
 
 // withoutSignatures drops the query of every address in a text. Assets and
 // uploads are addressed by signed storage URLs, which must not end up in an
@@ -121,7 +122,7 @@ func (c *MicrosoftClient) exeCall(ctx context.Context, method, appID, path strin
 		return nil
 	}
 	if _, err := call.send(ctx, body); err != nil {
-		if isMicrosoftNotFound(err) && !strings.HasPrefix(path, "/submission/") {
+		if isMicrosoftNotFound(err) && !strings.HasPrefix(path, "/submission/") && !strings.HasPrefix(path, "/packages/") {
 			return nil, fmt.Errorf("no MSI or EXE app %s in the account with seller ID %s: %w", appID, c.cfg.SellerID, err)
 		}
 		return nil, err
@@ -210,9 +211,16 @@ var exePollAttempts = 20
 // stops early at a submission in progress and at a reported problem, since
 // neither goes away by waiting. Running out of time is not an error.
 func (c *MicrosoftClient) awaitExeReady(ctx context.Context, appID string) (exeStatus, error) {
+	return c.awaitExeChange(ctx, appID, "")
+}
+
+// awaitExeChange also waits out the problems the draft had before a change,
+// which are reported until that change is processed.
+func (c *MicrosoftClient) awaitExeChange(ctx context.Context, appID, earlier string) (exeStatus, error) {
 	for attempt := 1; ; attempt++ {
 		status, err := c.exeStatus(ctx, appID)
-		if err != nil || status.active || status.IsReady || exeProblems(status.notes) != "" || attempt >= exePollAttempts {
+		problems := exeProblems(status.notes)
+		if err != nil || status.active || status.IsReady || problems != "" && problems != earlier || attempt >= exePollAttempts {
 			return status, err
 		}
 		if !sleepFor(ctx, microsoftPollInterval) {
@@ -227,6 +235,11 @@ func (c *MicrosoftClient) requireExeReady(ctx context.Context, appID string) err
 	if err != nil {
 		return err
 	}
+	return status.refusal()
+}
+
+// refusal says why the draft cannot take a change or be submitted, if so.
+func (status exeStatus) refusal() error {
 	if status.active {
 		return fmt.Errorf("submission %s is still in progress (%s), and the draft cannot be changed or submitted until it is through", status.SubmissionID, status.submission.PublishingStatus)
 	}
@@ -234,6 +247,9 @@ func (c *MicrosoftClient) requireExeReady(ctx context.Context, appID string) err
 		return nil
 	}
 	if problems := withoutSignatures(exeProblems(status.notes)); problems != "" {
+		if status.onlyPackageProblems() {
+			return fmt.Errorf("the draft's packages have a problem, and nothing else can be changed or submitted until it is fixed with `rollout microsoft exe packages set` or in Partner Center: %s", problems)
+		}
 		return fmt.Errorf("the draft is incomplete, and Partner Center takes no change through the API until this is fixed there: %s", problems)
 	}
 	return errors.New("the draft is not ready — Partner Center is still processing it, or something is missing that it does not name; look at the app in Partner Center, or try again in a few minutes")
@@ -677,48 +693,6 @@ func (d *exeDraft) patch(changes map[string]any) map[string]any {
 		object[d.spelled[module+"/"+parent]] = whole
 	}
 	return body
-}
-
-// --- packages ---
-
-// exePackage is an installer in the draft. rollout shows them before a
-// submission and never changes them.
-type exePackage struct {
-	ID            string   `json:"packageId"`
-	URL           string   `json:"packageUrl"`
-	Type          string   `json:"packageType"`
-	Languages     []string `json:"languages"`
-	Architectures []string `json:"architectures"`
-	// Silent is whether the installer runs silently by itself. One that does
-	// not needs Parameters for it.
-	Silent     bool   `json:"isSilentInstall"`
-	Parameters string `json:"installerParameters"`
-	// ErrorsURL explains the installer's error codes.
-	ErrorsURL string `json:"genericDocUrl"`
-}
-
-// exePackages reads the installers, and adds what rollout has no name for to
-// unknown.
-func (c *MicrosoftClient) exePackages(ctx context.Context, appID string, unknown map[string]string) ([]exePackage, error) {
-	var data struct {
-		Packages []json.RawMessage `json:"packages"`
-	}
-	if _, err := c.exeCall(ctx, http.MethodGet, appID, "/packages", nil, &data); err != nil {
-		return nil, fmt.Errorf("read the packages: %w", err)
-	}
-	packages := make([]exePackage, len(data.Packages))
-	for i, raw := range data.Packages {
-		var fields map[string]any
-		if err := errors.Join(json.Unmarshal(raw, &packages[i]), json.Unmarshal(raw, &fields)); err != nil {
-			return nil, fmt.Errorf("read the packages: %w", err)
-		}
-		err := noteUnknown(unknown, fmt.Sprintf("packages.%d", i+1), fields,
-			"packageId", "packageUrl", "packageType", "languages", "architectures", "isSilentInstall", "installerParameters", "genericDocUrl")
-		if err != nil {
-			return nil, err
-		}
-	}
-	return packages, nil
 }
 
 // withoutQuery is an address fit for display.

@@ -143,6 +143,8 @@ func (c *MicrosoftClient) applyMutation(ctx context.Context, p *PendingMutation)
 		return applyStaged(ctx, p, c.applyFlight)
 	case dispatchExeDraft:
 		return applyStaged(ctx, p, c.applyExeDraft)
+	case dispatchExePackage:
+		return applyStaged(ctx, p, c.applyExePackage)
 	case dispatchExeSubmit:
 		return applyStaged(ctx, p, c.applyExeSubmit)
 	default:

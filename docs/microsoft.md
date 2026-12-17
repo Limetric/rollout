@@ -163,6 +163,10 @@ MSI and EXE apps have a separate API and commands of their own:
 | `rollout microsoft exe images delete` | `microsoft_delete_exe_images` | remove images by position |
 | `rollout microsoft exe details` | `microsoft_exe_details` | category, contacts, privacy policy, declarations, hardware, markets and pricing |
 | `rollout microsoft exe details set` | `microsoft_update_exe_details` | change those, except pricing |
+| `rollout microsoft exe packages` | `microsoft_exe_packages` | installers in the draft, with their ID, address, architecture and languages |
+| `rollout microsoft exe packages add` | `microsoft_add_exe_package` | add an installer that you host |
+| `rollout microsoft exe packages set` | `microsoft_update_exe_package` | change one, usually to the address of a new version |
+| `rollout microsoft exe packages delete` | `microsoft_delete_exe_package` | remove one |
 | `rollout microsoft exe submission status` | `microsoft_exe_submission_status` | whether the draft is complete, and how a submission is doing |
 | `rollout microsoft exe submission submit` | `microsoft_submit_exe` | send the whole draft to certification |
 
@@ -470,7 +474,8 @@ in the meantime and names it. The draft is also checked right before it is
 submitted, but the API then takes whatever the draft holds at that moment.
 
 **One submission at a time.** While one is in progress, or while the draft is
-incomplete, the API takes no changes. `submission status` shows why.
+incomplete, the API takes no changes. `submission status` shows why. Only a
+problem with an installer can be fixed with `exe packages`.
 
 | Stage | Meaning |
 | --- | --- |
@@ -508,6 +513,54 @@ recognize an image that is already in the draft, `rollout` downloads the ones of
 the same size and compares them. When that does not work, it uploads the file
 again.
 
+### Installers
+
+You host the installers of an MSI or EXE app yourself. The draft holds their
+addresses, and Partner Center downloads them.
+
+```bash
+rollout microsoft exe packages --app $app           # the installers and their IDs
+rollout microsoft exe packages set --app $app --package <id> \
+  --url https://www.contoso.com/downloads/1.2/setup.exe
+rollout microsoft exe packages add --app $app \
+  --url https://www.contoso.com/downloads/1.2/setup-arm64.msi \
+  --architecture Arm64 --languages en-us,de-de --installer-parameters "/qn"
+rollout microsoft exe packages delete --app $app --package <id>
+```
+
+Like every other edit, these only change the draft. `exe submission submit`
+sends it to certification. Deleting an installer takes two confirmations.
+
+[Microsoft requires](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msi/app-package-requirements)
+an installer that:
+
+- has a versioned `https://` address that leads straight to the file. The file
+  behind it must never change after you submit: a new version needs a new address.
+- is a signed EXE or MSI file that installs without downloading anything else.
+- installs silently. Pass the arguments for that with `--installer-parameters`,
+  or `--silent` when it needs none.
+- for an EXE, has a page that explains its error codes (`--error-codes-url`).
+
+`rollout` downloads a new installer for the preview, checks that it is a complete
+EXE or MSI file, and shows its size and SHA-256. It downloads it again when you confirm
+and stops if the file is different. It does not check the signature or the
+architecture. An MSI file is kept in the temporary directory while it is checked.
+One over 256 MB is not stored, and the preview says that `rollout` did not check
+whether it is complete. The part of an address after the `?` is sent but never
+shown.
+
+Partner Center downloads the installer after you confirm. That can take longer
+than `rollout` waits, so look at `exe submission status` before you submit. If
+Partner Center rejects the installer while `rollout` is waiting, the former
+packages are put back. If it does so later, correct the address with
+`exe packages set`. When another installer already had a problem, the change is
+only put back if Partner Center names the installer you changed. Otherwise it
+stays, and the result lists what Partner Center reports.
+
+Adding or deleting an installer gives the others new IDs. The meanings of the
+installer's return codes are shown and kept, but only Partner Center can change
+them.
+
 ## What each kind of app supports
 
 | | Packaged (MSIX) | MSI and EXE |
@@ -527,7 +580,7 @@ again.
 | Markets | yes | yes, including future ones |
 | Publication date | yes | not in the API |
 | Removing a locale | Partner Center only | Partner Center only |
-| Packages | yes, uploaded from your computer | not yet |
+| Packages | yes, uploaded from your computer | yes, hosted by you |
 | Gradual rollouts | yes | not offered by the Store |
 | Package flights | yes | not offered by the Store |
 | Prices | not yet | not yet |

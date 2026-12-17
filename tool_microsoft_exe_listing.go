@@ -28,21 +28,29 @@ const exeDraftMessage = "this is the draft — the API cannot show the published
 
 // readExe loads the draft and its state for a read.
 func (c *MicrosoftClient) readExe(ctx context.Context, appID string) (ExeDraftState, *exeDraft, error) {
-	appID, err := resolveExeAppID(appID)
+	state, err := c.readExeState(ctx, appID)
 	if err != nil {
 		return ExeDraftState{}, nil, err
 	}
+	draft, err := c.readExeDraft(ctx, state.AppID)
+	return state, draft, err
+}
+
+func (c *MicrosoftClient) readExeState(ctx context.Context, appID string) (ExeDraftState, error) {
+	appID, err := resolveExeAppID(appID)
+	if err != nil {
+		return ExeDraftState{}, err
+	}
 	status, err := c.exeStatus(ctx, appID)
 	if err != nil {
-		return ExeDraftState{}, nil, err
+		return ExeDraftState{}, err
 	}
 	state := ExeDraftState{AppID: appID, ReadyToSubmit: status.IsReady, Message: exeDraftMessage}
 	if status.active {
 		state.ActiveSubmissionID = status.SubmissionID
 		state.Message += fmt.Sprintf("; submission %s is in progress", status.SubmissionID)
 	}
-	draft, err := c.readExeDraft(ctx, appID)
-	return state, draft, err
+	return state, nil
 }
 
 // ExeListingArgs reads the listing text in the draft.
@@ -271,5 +279,5 @@ func init() {
 	addConfirmFlag(exeSyncListingCmd, &s.Confirm)
 
 	exeListingCmd.AddCommand(exeSetListingCmd, exeSyncListingCmd)
-	microsoftExeCmd.AddCommand(exeListingCmd, exeImagesCmd, exeDetailsCmd, exeSubmissionCmd)
+	microsoftExeCmd.AddCommand(exeListingCmd, exeImagesCmd, exeDetailsCmd, exePackagesCmd, exeSubmissionCmd)
 }

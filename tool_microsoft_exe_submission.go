@@ -98,7 +98,7 @@ func runExeSubmit(ctx context.Context, c *MicrosoftClient, args ExeSubmitArgs) (
 	if err != nil {
 		return WriteResult{}, err
 	}
-	payload, err := c.exePayload(appID, digest, microsoftEdits{})
+	payload, err := c.exePayload(appID, digest, microsoftEdits{}, nil)
 	if err != nil {
 		return WriteResult{}, err
 	}
