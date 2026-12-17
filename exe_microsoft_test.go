@@ -329,6 +329,11 @@ func (f *exeFake) serveBlob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodGet {
+		if r.URL.Query().Get("sig") != "s3cret+signature" {
+			f.t.Errorf("image read with query %q", r.URL.RawQuery)
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
 		if f.blobs[id] == nil {
 			w.WriteHeader(http.StatusNotFound)
 			return

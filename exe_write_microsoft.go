@@ -105,12 +105,13 @@ func (c *MicrosoftClient) exeImageMatcher(ctx context.Context, draft *exeDraft) 
 // hashAsset returns the hash of a stored image, or nothing when it cannot be
 // read. The request carries no Partner Center token.
 func (c *MicrosoftClient) hashAsset(ctx context.Context, address string) string {
-	if !strings.HasPrefix(address, "https://") && !isLoopbackURL(address) {
+	target, err := parseSignedURL(address)
+	if err != nil {
 		return ""
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
 	if err != nil {
 		return ""
 	}
