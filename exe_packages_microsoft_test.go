@@ -465,7 +465,16 @@ func TestExePackageFailures(t *testing.T) {
 			f.draft.Packages[0]["packageUrl"] = secretURL
 			lost(f, w)
 		}), "put back as they were", []string{undo[0], undo[2], undo[3]}, false},
-		"answer lost and nothing done": {once("PATCH /packages/p1", lost), "are as they were, so nothing was put back", undo[:1], false},
+		"answer lost and nothing done": {once("PATCH /packages/p1", lost), "are as they were, and the former values were sent again", []string{undo[0], undo[2]}, false},
+		"answers keep getting lost": {func(f *exeFake) {
+			f.intercept = func(w http.ResponseWriter, _ *http.Request, call string) bool {
+				if call != "PATCH /packages/p1" {
+					return false
+				}
+				lost(f, w)
+				return true
+			}
+		}, "could not be sent again to be sure", []string{undo[0], undo[2]}, false},
 		"answer lost and done later": {func(f *exeFake) {
 			reads := 0
 			f.intercept = func(w http.ResponseWriter, _ *http.Request, call string) bool {
@@ -657,6 +666,27 @@ func TestExeAddPackageIsTakenBack(t *testing.T) {
 	f.wantCalls("PUT /packages", "POST /packages/commit", "PUT /packages", "POST /packages/commit")
 	if after := f.packageTexts(); !slices.Equal(before, after) {
 		t.Errorf("packages = %v", after)
+	}
+}
+
+// Sending the whole list again would give every package a new ID for nothing.
+func TestExeAddPackageWithALostAnswer(t *testing.T) {
+	f := newPackagesFake(t)
+	before := f.snapshot()
+	res := previewExe(f, runExeAddPackage, addPackage)
+	f.intercept = func(w http.ResponseWriter, _ *http.Request, call string) bool {
+		if call == "PUT /packages" {
+			w.WriteHeader(http.StatusBadGateway)
+			return true
+		}
+		return false
+	}
+	if _, err := f.confirm(res.ConfirmToken); err == nil || !strings.Contains(err.Error(), "are as they were; the change may still show up") {
+		t.Errorf("error = %v", err)
+	}
+	f.wantCalls("PUT /packages")
+	if f.snapshot() != before {
+		t.Errorf("packages = %v", f.packageTexts())
 	}
 }
 

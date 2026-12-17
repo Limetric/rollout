@@ -896,7 +896,7 @@ func (w *exePackageWrite) takeBack(ctx context.Context, cause error) error {
 	defer cancel()
 	const check = "check them in Partner Center before you submit the draft"
 	// A change whose answer was lost may still take effect, so a draft that looks
-	// unchanged is looked at again, and then left alone. One that was acknowledged
+	// unchanged is looked at again. One that was acknowledged
 	// is put back even so: it may only show once it is committed. The API takes no change while it is still
 	// processing the last one.
 	var now []exePackage
@@ -910,7 +910,7 @@ func (w *exePackageWrite) takeBack(ctx context.Context, cause error) error {
 			break
 		}
 		if attempt >= microsoftPollAttempts || !sleepFor(ctx, microsoftPollInterval) {
-			return fmt.Errorf("%w — the packages in the draft are as they were, so nothing was put back; %s", cause, check)
+			return w.takeBackUnseen(ctx, cause)
 		}
 	}
 	if !sameExePackages(w.after, now) && !sameExePackages(w.before, now) {
@@ -948,4 +948,20 @@ func (w *exePackageWrite) takeBack(ctx context.Context, cause error) error {
 		return fmt.Errorf("%w — the former packages were saved again, and Partner Center is still processing them; %s", cause, check)
 	}
 	return fmt.Errorf("%w — the packages were put back as they were", cause)
+}
+
+// takeBackUnseen ends a write whose answer was lost and that does not show. It
+// may be saved and only show once the packages are committed. Sending the former
+// values of one package makes sure of that one and needs no commit. Sending the
+// whole list would give every package a new ID, so that is left to the user.
+func (w *exePackageWrite) takeBackUnseen(ctx context.Context, cause error) error {
+	cause = fmt.Errorf("%w — the packages in the draft are as they were", cause)
+	if w.edit.Action == exePackageChange {
+		err := w.patch(ctx, w.edit.ID, w.edit.revert(w.former()))
+		if err == nil {
+			return fmt.Errorf("%w, and the former values were sent again to be sure", cause)
+		}
+		cause = fmt.Errorf("%w, but the former values could not be sent again to be sure (%v)", cause, err)
+	}
+	return fmt.Errorf("%w; the change may still show up, so check them in Partner Center before you change or submit anything", cause)
 }
