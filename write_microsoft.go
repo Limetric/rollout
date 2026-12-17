@@ -114,7 +114,7 @@ func (c *MicrosoftClient) previewMicrosoftWrite(tool, appID, heading string, bas
 		// Taking away a lot of media needs two confirmations whichever command
 		// does it: the Store may hold the only copy. So do packages that reach
 		// every customer at once, because nothing takes them back.
-		RequiresDouble:  edits.dropsMedia(base.sub) || edits.Packages.reachesEveryone() || edits.Packages.removes(base.sub) > 1 && !edits.Packages.Spreads,
+		RequiresDouble:  edits.dropsMedia(base.sub) || edits.Packages.reachesEveryone() || edits.Packages.withdraws(base) > 1,
 		RolloutFraction: edits.Packages.fraction(),
 	})
 	if err != nil {
@@ -313,6 +313,9 @@ func ambiguousMicrosoftError(err error) bool {
 var (
 	microsoftPollInterval = 3 * time.Second
 	microsoftPollAttempts = 10
+	// microsoftSettleTimeout bounds finding out what became of a request whose
+	// answer was lost, which goes on after the caller has given up.
+	microsoftSettleTimeout = time.Minute
 )
 
 // commitSubmission commits a draft once. When the answer gets lost, the
@@ -345,7 +348,7 @@ func (c *MicrosoftClient) commitSubmission(ctx context.Context, appID, submissio
 // settledStatus watches a submission for a while, returning early once it is no
 // longer a draft. known is false when its status could not be read at the end.
 func (c *MicrosoftClient) settledStatus(ctx context.Context, appID, submissionID string) (status string, known bool) {
-	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, microsoftSettleTimeout)
 	defer cancel()
 	for range microsoftPollAttempts {
 		if !sleepFor(ctx, microsoftPollInterval) {

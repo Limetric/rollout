@@ -369,7 +369,8 @@ certification.
 - **After a halt, update the packages first.** The next submission starts as a
   copy of the halted one. `rollout` refuses changes to listings or details until
   you upload fixed packages or delete the halted ones, because the halted
-  packages would go out again. The preview names the ones that would stay.
+  packages would go out again. The preview names the ones that would stay, and
+  the earlier packages that customers still get but the update does not hold.
 
 ## MSI and EXE apps
 

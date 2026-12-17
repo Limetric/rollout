@@ -150,6 +150,17 @@ func (c *MicrosoftClient) previewPackages(tool, appID, heading string, base *mic
 		}
 		warnings = append(warnings, "the rollout of these packages was halted. They stay, so customers can get them again: "+strings.Join(halted, ", "))
 	}
+	// What customers have now is not in the submission, so the list of changes
+	// cannot show that they lose it.
+	var lost []string
+	for _, pkg := range base.replaced {
+		if !edit.brings(pkg) {
+			lost = append(lost, pkg.describe())
+		}
+	}
+	if len(lost) > 0 {
+		warnings = append(warnings, "since the last rollout was halted, customers get these packages from before it. This update does not hold them, so the Store stops offering them — check that the new set covers the same devices: "+strings.Join(lost, ", "))
+	}
 	edit.Spreads = edit.hasNew() || len(halted) > 0
 	if !edit.Spreads {
 		// Nothing is left to roll out: what remains is removing packages.

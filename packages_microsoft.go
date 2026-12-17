@@ -40,6 +40,9 @@ type microsoftPackageFile struct {
 	// Targets are the device families the package runs on, with their lowest
 	// version. A bundle does not say.
 	Targets []string `json:"targets,omitempty"`
+	// parts holds the architectures of each package or bundle in the file. Only
+	// an upload file has more than one.
+	parts [][]string
 }
 
 func (p *microsoftPackageFile) describe() string {
@@ -91,6 +94,24 @@ func (e *microsoftPackagesEdit) removes(sub microsoftSubmission) int {
 	return len(sub.packages()) - kept
 }
 
+// brings reports whether one of the new files is a package that was published
+// before: it has the same content, or the same version and architecture.
+func (e *microsoftPackagesEdit) brings(pkg MicrosoftPackage) bool {
+	part := [][]string{{strings.ToLower(pkg.Architecture)}}
+	return slices.ContainsFunc(e.Items, func(item microsoftPackageItem) bool {
+		return item.File != nil && (pkg.holds(item.File) || item.File.Version == pkg.Version && commonPackage(item.File.parts, part) != nil)
+	})
+}
+
+// withdraws counts the packages that go away without new ones in their place,
+// including those that customers still get since a rollout was halted.
+func (e *microsoftPackagesEdit) withdraws(base *microsoftBase) int {
+	if e == nil || e.Spreads {
+		return 0
+	}
+	return e.removes(base.sub) + len(base.replaced)
+}
+
 // fraction is the share of customers the edit reaches, for the guard rails, or
 // nil when it spreads nothing.
 func (e *microsoftPackagesEdit) fraction() *float64 {
@@ -118,12 +139,19 @@ type MicrosoftPackage struct {
 }
 
 func (p MicrosoftPackage) label() string {
-	details := []string{"position " + strconv.Itoa(p.Position)}
+	return p.describe("position " + strconv.Itoa(p.Position))
+}
+
+// describe names the package, with its version and architecture after details.
+func (p MicrosoftPackage) describe(details ...string) string {
 	if p.Version != "" {
 		details = append(details, "version "+p.Version)
 	}
 	if p.Architecture != "" {
 		details = append(details, p.Architecture)
+	}
+	if len(details) == 0 {
+		return p.FileName
 	}
 	return fmt.Sprintf("%s (%s)", p.FileName, strings.Join(details, ", "))
 }
@@ -288,6 +316,8 @@ var microsoftPackageTypes = []string{".msix", ".appx", ".msixbundle", ".appxbund
 type microsoftIdentity struct {
 	Name, Publisher, Version string
 	Architectures, Targets   []string
+	// parts is as in microsoftPackageFile.
+	parts [][]string
 }
 
 // stageMicrosoftPackage validates and stages one package file for an app.
@@ -316,7 +346,7 @@ func stageMicrosoftPackage(path string, app microsoftApplication) (*microsoftPac
 	if want := app.PackageFamilyName; want != "" && !strings.EqualFold(identity.Name+"_"+publisherID(identity.Publisher), want) {
 		return nil, fmt.Errorf("%q was built for the publisher %q, which is not this app's — copy the publisher from Partner Center → Product identity into the package's manifest", path, identity.Publisher)
 	}
-	return &microsoftPackageFile{microsoftFile: *file, Version: identity.Version, Architectures: identity.Architectures, Targets: identity.Targets}, nil
+	return &microsoftPackageFile{microsoftFile: *file, Version: identity.Version, Architectures: identity.Architectures, Targets: identity.Targets, parts: identity.parts}, nil
 }
 
 // plainFileName keeps the characters of a name that are safe everywhere on the
@@ -417,6 +447,7 @@ func (m microsoftManifestIdentity) settle(architectures, targets []string) (micr
 	if len(out.Architectures) == 0 {
 		return microsoftIdentity{}, errors.New("the bundle holds no application package")
 	}
+	out.parts = [][]string{slices.Clone(out.Architectures)}
 	return out, nil
 }
 
@@ -440,6 +471,10 @@ func readUploadIdentity(archive *zip.Reader) (microsoftIdentity, error) {
 		if identity.Name != out.Name || identity.Publisher != out.Publisher || identity.Version != out.Version {
 			return out, errors.New("it holds packages of different apps or versions")
 		}
+		if same := commonPackage(out.parts, identity.parts); same != nil {
+			return out, fmt.Errorf("it holds two packages of version %s for %s", out.Version, strings.Join(same, "/"))
+		}
+		out.parts = append(out.parts, identity.parts...)
 		for _, architecture := range identity.Architectures {
 			if !slices.Contains(out.Architectures, architecture) {
 				out.Architectures = append(out.Architectures, architecture)
@@ -522,23 +557,34 @@ func parsePackageVersion(version string) ([4]int, error) {
 
 // --- rules between packages ---
 
+// commonPackage returns the architectures of a package that two files of the
+// same version both hold, or nil.
+func commonPackage(a, b [][]string) []string {
+	for _, part := range a {
+		if slices.ContainsFunc(b, func(other []string) bool { return slices.Equal(part, other) }) {
+			return part
+		}
+	}
+	return nil
+}
+
 // check looks at a set of packages as the Store will. It refuses two
 // that it could not tell apart, and returns warnings about the rest.
 func (e *microsoftPackagesEdit) check(base microsoftSubmission) ([]string, error) {
 	type known struct {
 		name, version string
-		architectures []string
+		parts         [][]string
 		fresh         bool
 	}
 	current := base.packages()
 	var all []known
 	for _, item := range e.Items {
 		if item.File != nil {
-			all = append(all, known{filepath.Base(item.File.Path), item.File.Version, item.File.Architectures, true})
+			all = append(all, known{filepath.Base(item.File.Path), item.File.Version, item.File.parts, true})
 			continue
 		}
 		pkg := current[item.Keep-1]
-		all = append(all, known{pkg.FileName, pkg.Version, []string{strings.ToLower(pkg.Architecture)}, false})
+		all = append(all, known{pkg.FileName, pkg.Version, [][]string{{strings.ToLower(pkg.Architecture)}}, false})
 	}
 	var warnings []string
 	for i, a := range all {
@@ -554,10 +600,10 @@ func (e *microsoftPackagesEdit) check(base microsoftSubmission) ([]string, error
 			if err != nil || otherErr != nil {
 				continue
 			}
-			order := slices.Compare(version[:], other[:])
+			order, same := slices.Compare(version[:], other[:]), commonPackage(a.parts, b.parts)
 			switch {
-			case order == 0 && slices.Equal(a.architectures, b.architectures):
-				return nil, fmt.Errorf("%s and %s both have version %s for %s, which the Store does not take — raise the version, or leave out the other one with --replace", a.name, b.name, a.version, strings.Join(a.architectures, "/"))
+			case order == 0 && same != nil:
+				return nil, fmt.Errorf("%s and %s both have version %s for %s, which the Store does not take — raise the version, or leave out the other one with --replace", a.name, b.name, a.version, strings.Join(same, "/"))
 			case order < 0 && !b.fresh:
 				warnings = append(warnings, fmt.Sprintf("%s (version %s) stays and is newer than %s (version %s): a device that can run both keeps getting the newer one", b.name, b.version, a.name, a.version))
 			}

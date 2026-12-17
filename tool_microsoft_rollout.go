@@ -244,6 +244,8 @@ func (c *MicrosoftClient) applyRollout(ctx context.Context, payload microsoftRol
 // awaitRollout reads the rollout until it shows the change, or for as long as a
 // caller can be expected to wait.
 func (c *MicrosoftClient) awaitRollout(ctx context.Context, payload microsoftRolloutPayload) (now microsoftRollout, err error) {
+	ctx, cancel := context.WithTimeout(ctx, microsoftSettleTimeout)
+	defer cancel()
 	for attempt := range microsoftPollAttempts {
 		if attempt > 0 && !sleepFor(ctx, microsoftPollInterval) {
 			break

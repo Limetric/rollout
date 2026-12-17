@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The identity of the test app. The family name ends in the ID that Windows
@@ -216,6 +217,12 @@ func TestMicrosoftPackageRules(t *testing.T) {
 		{"an upload file of two versions", "a.msixupload", func(t *testing.T) []byte {
 			return zipOf(t, "a.msix", string(msix(t, "2.0.0.0", "x64")), "b.msix", string(msix(t, "3.0.0.0", "x86")))
 		}, MicrosoftUploadPackagesArgs{}, "different apps or versions"},
+		{"an upload file with the same package twice", "a.msixupload", func(t *testing.T) []byte {
+			return zipOf(t, "a.msix", string(msix(t, "2.0.0.0", "x64")), "b.msix", string(msix(t, "2.0.0.0", "x64")))
+		}, MicrosoftUploadPackagesArgs{}, "two packages of version 2.0.0.0 for x64"},
+		{"an upload file with a published package", "a.msixupload", func(t *testing.T) []byte {
+			return zipOf(t, "a.msix", string(msix(t, "1.0.0.0", "arm64")), "b.msix", string(msix(t, "1.0.0.0", "x86")))
+		}, MicrosoftUploadPackagesArgs{}, "both have version 1.0.0.0 for x86"},
 		{"a bundle without an app", "a.msixbundle", func(t *testing.T) []byte { return bundle(t, "2.0.0.0") }, MicrosoftUploadPackagesArgs{}, "no application package"},
 	}
 	for _, tc := range tests {
@@ -231,6 +238,19 @@ func TestMicrosoftPackageRules(t *testing.T) {
 			}
 		})
 	}
+	t.Run("an upload file next to one of its packages", func(t *testing.T) {
+		f := newPackageFake(t)
+		upload := zipOf(t, "x64.msix", string(msix(t, "2.0.0.0", "x64")), "arm.msix", string(msix(t, "2.0.0.0", "arm64")))
+		files := []string{writePackage(t, "a.msixupload", upload), writePackage(t, "b.msix", msix(t, "2.0.0.0", "x64"))}
+		for range 2 {
+			if _, err := runMicrosoftUploadPackages(t.Context(), f.client, MicrosoftUploadPackagesArgs{AppID: testAppID, Files: files}); err == nil || !strings.Contains(err.Error(), "both have version 2.0.0.0 for x64") {
+				t.Errorf("error = %v", err)
+			}
+			slices.Reverse(files)
+		}
+		files[1] = writePackage(t, "b.msix", msix(t, "2.0.0.0", "x86"))
+		preview(f, runMicrosoftUploadPackages, MicrosoftUploadPackagesArgs{AppID: testAppID, Files: files})
+	})
 	t.Run("the same file twice", func(t *testing.T) {
 		f := newPackageFake(t)
 		data := good(t)
@@ -424,6 +444,50 @@ func TestMicrosoftHaltedRollout(t *testing.T) {
 			t.Errorf("removing all of the halted packages is described as an update:\n%s", res.Preview)
 		}
 	})
+	t.Run("what they were to replace is lost", func(t *testing.T) {
+		// The rollout brought one package for x64, instead of one for x64 and one
+		// for ARM64.
+		replacing := func(t *testing.T) *submissionFake {
+			f := halted(t)
+			packages := jsonList(f.published[microsoftPackagesKey])
+			before := f.copyOf(f.published)
+			before[microsoftPackagesKey] = []any{packages[1], packages[2]}
+			f.published[microsoftPackagesKey] = packages[:2]
+			f.intercept = func(w http.ResponseWriter, _ *http.Request, call string) bool {
+				if call != "GET /submissions/99" {
+					return false
+				}
+				f.respond(w, before)
+				return true
+			}
+			return f
+		}
+		const lost = "the Store stops offering them — check that the new set covers the same devices: arm.msix (version 1.0.0.0, arm64)\n"
+		f := replacing(t)
+		upload := MicrosoftUploadPackagesArgs{AppID: testAppID, Files: []string{writePackage(t, "a.msix", msix(t, "2.0.0.0", "x64"))}, Replace: []int{1}}
+		if res := preview(f, runMicrosoftUploadPackages, upload); !strings.Contains(res.Preview, lost) {
+			t.Errorf("the preview does not warn:\n%s", res.Preview)
+		}
+		// The package from before can come along.
+		upload.Files = append(upload.Files, writePackage(t, "b.msix", msix(t, "1.0.0.0", "arm64")))
+		if res := preview(f, runMicrosoftUploadPackages, upload); strings.Contains(res.Preview, "stops offering") {
+			t.Errorf("the preview misses that the package stays:\n%s", res.Preview)
+		}
+		// One package leaves the submission, and another one the Store.
+		f = replacing(t)
+		res := preview(f, runMicrosoftDeletePackages, remove(1))
+		if !strings.Contains(res.Preview, lost) {
+			t.Errorf("the preview does not warn:\n%s", res.Preview)
+		}
+		f.mustConfirmTwice(res.ConfirmToken)
+
+		// A rollout can also have brought nothing new.
+		f = replacing(t)
+		f.published[microsoftPackagesKey] = jsonList(f.published[microsoftPackagesKey])[1:]
+		if _, err := runMicrosoftUpdateListing(t.Context(), f.client, releaseNotesEdit); err == nil || !strings.Contains(err.Error(), "would stop offering them") {
+			t.Errorf("error = %v", err)
+		}
+	})
 	t.Run("they do not go out unchanged", func(t *testing.T) {
 		f := halted(t)
 		path := writePackage(t, "a.msix", msix(t, "2.0.0.0", "x64"))
@@ -594,6 +658,34 @@ func TestMicrosoftRolloutAnswers(t *testing.T) {
 				t.Errorf("calls = %v, want one request", f.calls)
 			}
 		})
+	}
+}
+
+// TestMicrosoftRolloutReadBackEnds is Partner Center going silent after a change.
+func TestMicrosoftRolloutReadBackEnds(t *testing.T) {
+	old := microsoftSettleTimeout
+	microsoftSettleTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { microsoftSettleTimeout = old })
+	f := newPackageFake(t)
+	f.setRollout(true, 10, microsoftRolloutInProgress)
+	res := preview(f, runMicrosoftUpdateRollout, MicrosoftUpdateRolloutArgs{AppID: testAppID, Percentage: 50})
+	silent := false
+	f.intercept = func(w http.ResponseWriter, r *http.Request, _ string) bool {
+		if silent {
+			select {
+			case <-r.Context().Done():
+			case <-time.After(5 * time.Second):
+				t.Error("the read-back has no deadline")
+			}
+			return true
+		}
+		if silent = r.Method == http.MethodPost; silent {
+			writeJSON(w, http.StatusGatewayTimeout, `{"message":"no"}`)
+		}
+		return silent
+	}
+	if _, err := f.confirm(res.ConfirmToken); err == nil || !strings.Contains(err.Error(), "is unknown") {
+		t.Errorf("error = %v", err)
 	}
 }
 
