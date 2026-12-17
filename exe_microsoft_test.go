@@ -673,6 +673,13 @@ func TestExeEditsByOthersSurvive(t *testing.T) {
 			kept:  func(f *exeFake) bool { return f.draft.Listings["fr-fr"]["whatsNew"] == "Theirs" },
 			calls: "PATCH /metadata, POST /listings/assets/create, BLOB PUT primary.example/new1, BLOB PUT primary.example/new2, PUT /listings/assets/commit",
 			want:  "fr-fr listing text: no longer what was saved, so left alone"},
+		"images added to a new listing": {preview: add, at: "BLOB PUT", skip: 1,
+			edit: func(f *exeFake) {
+				f.draft.Assets["fr-fr"]["screenshots"] = []exeFakeAsset{{ID: "theirs", W: 1920, H: 1080}}
+			},
+			kept:  func(f *exeFake) bool { return f.ids("fr-fr", "screenshots") == "theirs" },
+			calls: "PATCH /metadata, POST /listings/assets/create, BLOB PUT primary.example/new1, BLOB PUT primary.example/new2",
+			want:  "somebody else changed the fr-fr images in the meantime — the draft could not be put back completely (fr-fr listing text: no longer what was saved"},
 		"images of a listing that was added": {preview: add, at: "PUT /listings/assets/commit", fails: true,
 			edit: func(f *exeFake) {
 				f.draft.Assets["fr-fr"]["storeLogos"][0] = exeFakeAsset{ID: "theirs", W: 1080, H: 1080}

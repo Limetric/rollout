@@ -463,7 +463,12 @@ func (w *exeWrite) saveListing(ctx context.Context, locale string) error {
 			before: func(_ context.Context, now *exeDraft) bool {
 				return samePart(textPart(now.content, locale, edit), textPart(w.before.content, locale, edit))
 			},
-			after: func(_ context.Context, now *exeDraft) bool {
+			after: func(ctx context.Context, now *exeDraft) bool {
+				// Taking back a listing that was added removes its images too, so
+				// it must have none but those of this write.
+				if edit.Add && len(now.content.listingImages(locale)) > 0 && !w.sameImages(ctx, w.after, now, locale) {
+					return false
+				}
 				return samePart(textPart(now.content, locale, edit), textPart(w.after, locale, edit))
 			},
 			do: w.patch(body), undo: w.patch(undo),
