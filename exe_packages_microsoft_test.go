@@ -320,11 +320,13 @@ func TestExeInstallerDownload(t *testing.T) {
 		want   string
 		err    bool
 	}{
-		"busy at first":     {func(w http.ResponseWriter) { w.WriteHeader(http.StatusServiceUnavailable) }, 2, "SHA-256", false},
-		"always busy":       {func(w http.ResponseWriter) { w.WriteHeader(http.StatusServiceUnavailable) }, 99, "answered 503", true},
-		"redirect":          {redirect("https://files.contoso.com/1.2/setup.exe?sig=s3cret"), 1, "redirects to files.contoso.com", false},
-		"insecure redirect": {redirect("http://files.contoso.com/1.2/setup.exe"), 1, "without https", true},
-		"redirect loop":     {redirect(secretURL), 99, "redirects too often", true},
+		"busy at first":           {func(w http.ResponseWriter) { w.WriteHeader(http.StatusServiceUnavailable) }, 2, "SHA-256", false},
+		"always busy":             {func(w http.ResponseWriter) { w.WriteHeader(http.StatusServiceUnavailable) }, 99, "answered 503", true},
+		"redirect":                {redirect("https://files.contoso.com/1.2/setup.exe?sig=s3cret"), 1, "redirects to files.contoso.com", false},
+		"insecure redirect":       {redirect("http://files.contoso.com/1.2/setup.exe"), 1, "without https", true},
+		"unreadable redirect":     {redirect("https://files.contoso.com/%zz?sig=s3cret"), 99, "failed to parse Location header", true},
+		"relative and unreadable": {redirect("/%zz?sig=s3cret"), 99, "failed to parse Location header", true},
+		"redirect loop":           {redirect(secretURL), 99, "redirects too often", true},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -423,6 +425,27 @@ func TestExePackageFailures(t *testing.T) {
 				return false
 			}
 		}, "refused: cannot download https://cdn.contoso.com/1.2/setup.exe — the packages were put back", undo, false},
+		"former installer rejected too": {func(f *exeFake) {
+			f.intercept = func(_ http.ResponseWriter, _ *http.Request, call string) bool {
+				if call == "POST /packages/commit" {
+					f.ready, f.problems = false, badFile
+				}
+				return false
+			}
+		}, "saved again, but Partner Center reports: cannot download https://cdn.contoso.com/1.2/setup.exe; check", undo, false},
+		"undo still processing": {func(f *exeFake) {
+			f.intercept = func(w http.ResponseWriter, _ *http.Request, call string) bool {
+				if call != "POST /packages/commit" {
+					return false
+				}
+				if f.ready {
+					f.ready = false
+					refuseExe(w, "not now")
+					return true
+				}
+				return false
+			}
+		}, "still processing them; check", undo, false},
 		"saved differently": {once("POST /packages/commit", func(f *exeFake, w http.ResponseWriter) {
 			f.draft.Packages[0]["languages"] = []any{"fr-fr"}
 			f.ok(w, nil)

@@ -378,6 +378,10 @@ func (c *MicrosoftClient) fetchInstallerOnce(ctx context.Context, address string
 		if errors.As(err, &urlErr) {
 			err = urlErr.Err
 		}
+		// A redirect that cannot be read is quoted in it, with its query.
+		if text, _, hidden := strings.Cut(err.Error(), "?"); hidden {
+			err = errors.New(text + "…")
+		}
 		return nil, 0, "", err
 	}
 	defer resp.Body.Close()
@@ -612,14 +616,24 @@ func (w *exePackageWrite) takeBack(ctx context.Context, cause error) error {
 	if err == nil {
 		_, err = w.client.exeCall(ctx, http.MethodPost, w.appID, "/packages/commit", nil, nil)
 	}
+	var status exeStatus
 	if err == nil {
-		_, _ = w.client.awaitExeReady(ctx, w.appID)
+		status, err = w.client.awaitExeReady(ctx, w.appID)
+	}
+	if err == nil {
 		if now, err = w.client.exePackages(ctx, w.appID); err == nil && !sameExePackages(w.before, now) {
 			err = errors.New("they are not what they were")
 		}
 	}
 	if err != nil {
 		return fmt.Errorf("%w — the packages could not be put back (%v); %s", cause, err, check)
+	}
+	// Problems that the packages had before are part of how they were.
+	if problems := withoutSignatures(exeProblems(status.notes)); !status.IsReady && problems != "" && w.earlier == "" {
+		return fmt.Errorf("%w — the former packages were saved again, but Partner Center reports: %s; %s", cause, problems, check)
+	}
+	if !status.IsReady && w.earlier == "" {
+		return fmt.Errorf("%w — the former packages were saved again, and Partner Center is still processing them; %s", cause, check)
 	}
 	return fmt.Errorf("%w — the packages were put back as they were", cause)
 }
