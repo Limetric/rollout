@@ -86,10 +86,26 @@ func writeMicrosoftSecret(s microsoftSecret) error {
 
 // --- access tokens ---
 
-// microsoftTokenSource mints access tokens for the submission API and renews
-// them as they expire.
+// microsoftTokenSource mints access tokens for the API of packaged apps and
+// renews them as they expire.
 func microsoftTokenSource(ctx context.Context, cfg *MicrosoftConfig) oauth2.TokenSource {
-	if cfg.isTest() {
+	// The submission API documents the v1 endpoint, which names its target with
+	// `resource` rather than a scope. This stays the production address when
+	// BaseURL is overridden: it is the API's identity, not where requests are
+	// sent.
+	return entraTokenSource(ctx, cfg, cfg.BaseURL, "/oauth2/token", url.Values{"resource": {defaultMicrosoftBaseURL}})
+}
+
+// microsoftExeTokenSource does the same for the API of MSI and EXE apps, which
+// is another resource and documents the v2 endpoint.
+func microsoftExeTokenSource(ctx context.Context, cfg *MicrosoftConfig) oauth2.TokenSource {
+	return entraTokenSource(ctx, cfg, cfg.ExeBaseURL, "/oauth2/v2.0/token", url.Values{"scope": {defaultMicrosoftExeBaseURL + "/.default"}})
+}
+
+// entraTokenSource requests tokens for the API at baseURL, or makes one up when
+// that is local.
+func entraTokenSource(ctx context.Context, cfg *MicrosoftConfig, baseURL, path string, params url.Values) oauth2.TokenSource {
+	if isLoopbackURL(baseURL) {
 		return oauth2.StaticTokenSource(&oauth2.Token{
 			AccessToken: "test-access-token",
 			TokenType:   "Bearer",
@@ -97,15 +113,11 @@ func microsoftTokenSource(ctx context.Context, cfg *MicrosoftConfig) oauth2.Toke
 		})
 	}
 	conf := &clientcredentials.Config{
-		ClientID:     cfg.ClientID,
-		ClientSecret: cfg.clientSecret,
-		TokenURL:     microsoftLoginBaseURL + "/" + url.PathEscape(cfg.TenantID) + "/oauth2/token",
-		AuthStyle:    oauth2.AuthStyleInParams,
-		// The submission API documents the v1 endpoint, which names its target
-		// with `resource` rather than a scope. This stays the production
-		// address when BaseURL is overridden: it is the API's identity, not
-		// where requests are sent.
-		EndpointParams: url.Values{"resource": {defaultMicrosoftBaseURL}},
+		ClientID:       cfg.ClientID,
+		ClientSecret:   cfg.clientSecret,
+		TokenURL:       microsoftLoginBaseURL + "/" + url.PathEscape(cfg.TenantID) + path,
+		AuthStyle:      oauth2.AuthStyleInParams,
+		EndpointParams: params,
 	}
 	ctx = context.WithValue(ctx, oauth2.HTTPClient, &http.Client{
 		Timeout: 60 * time.Second,

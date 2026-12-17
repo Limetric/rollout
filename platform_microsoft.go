@@ -29,7 +29,10 @@ var microsoftPlatform = registerPlatform(&Platform{
 		microsoftTrailersCmd,
 		microsoftDetailsCmd,
 		microsoftSubmissionCmd,
+		microsoftExeCmd,
 	},
+
+	ConfigCommands: []*cobra.Command{microsoftSetSellerIDCmd},
 
 	Login:       microsoftLoginCmd,
 	RegisterMCP: registerMicrosoftTools,
@@ -84,4 +87,20 @@ func refuseEmptyFlags(cmd *cobra.Command) error {
 		}
 	})
 	return err
+}
+
+// readBoolFlags sets the destination of each boolean flag that was given. A flag
+// is false whether it was given or not, and only a given one is a change.
+func readBoolFlags(cmd *cobra.Command, flags map[string]**bool) error {
+	for name, dst := range flags {
+		if !cmd.Flags().Changed(name) {
+			continue
+		}
+		on, err := cmd.Flags().GetBool(name)
+		if err != nil {
+			return err
+		}
+		*dst = &on
+	}
+	return nil
 }

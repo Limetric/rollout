@@ -31,6 +31,11 @@ type microsoftImageRule struct {
 	sizes [][2]int
 	// min and max bound the long and the short side, in either orientation.
 	min, max [2]int
+	// ratio is the width and height proportion, where Microsoft publishes
+	// nothing more precise.
+	ratio [2]int
+	// required says the Store takes no listing without one.
+	required bool
 	// count is the most images of this type per locale.
 	count int
 }
@@ -62,9 +67,9 @@ const (
 	maxMicrosoftCaption      = 200
 )
 
-func microsoftImageRuleFor(kind string) (microsoftImageRule, error) {
-	names := make([]string, 0, len(microsoftImageRules))
-	for _, rule := range microsoftImageRules {
+func (s *microsoftSchema) imageRule(kind string) (microsoftImageRule, error) {
+	names := make([]string, 0, len(s.images))
+	for _, rule := range s.images {
 		if strings.EqualFold(rule.kind, strings.TrimSpace(kind)) {
 			return rule, nil
 		}
@@ -84,6 +89,9 @@ func (r microsoftImageRule) checkSize(width, height int) error {
 			wanted = append(wanted, fmt.Sprintf("%d×%d", size[0], size[1]))
 		}
 		return fmt.Errorf("%s must be %s pixels; this is %d×%d", r.kind, strings.Join(wanted, " or "), width, height)
+	}
+	if r.ratio[0] > 0 && width*r.ratio[1] != height*r.ratio[0] {
+		return fmt.Errorf("%s must have the proportions %d:%d; this is %d×%d", r.kind, r.ratio[0], r.ratio[1], width, height)
 	}
 	if r.min[0] == 0 {
 		return nil
@@ -318,12 +326,10 @@ const microsoftBlockSize = 4 << 20
 // submission. It is never put in an error, and the request goes out on a client
 // without the Partner Center token, which Azure has no business seeing.
 func (c *MicrosoftClient) uploadArchive(ctx context.Context, signedURL, path string) error {
-	target, err := url.Parse(signedURL)
-	if err != nil || target.Host == "" || (target.Scheme != "https" && !c.cfg.isTest()) {
-		return errors.New("no usable address to upload files to came back from Partner Center")
+	target, err := parseSignedURL(signedURL)
+	if err != nil {
+		return err
 	}
-	// The signature can hold a bare +, which a query string reads as a space.
-	target.RawQuery = strings.ReplaceAll(target.RawQuery, "+", "%2B")
 	signature := target.RawQuery
 
 	file, err := os.Open(path)
@@ -343,7 +349,7 @@ func (c *MicrosoftClient) uploadArchive(ctx context.Context, signedURL, path str
 		if n > 0 {
 			id := base64.StdEncoding.EncodeToString(fmt.Appendf(nil, "%08d", len(blocks.Latest)))
 			target.RawQuery = signature + "&comp=block&blockid=" + url.QueryEscape(id)
-			if err := c.putBlob(ctx, target.String(), buf[:n]); err != nil {
+			if err := c.putBlob(ctx, target.String(), nil, buf[:n]); err != nil {
 				return err
 			}
 			blocks.Latest = append(blocks.Latest, id)
@@ -360,14 +366,26 @@ func (c *MicrosoftClient) uploadArchive(ctx context.Context, signedURL, path str
 		return err
 	}
 	target.RawQuery = signature + "&comp=blocklist"
-	return c.putBlob(ctx, target.String(), body)
+	return c.putBlob(ctx, target.String(), nil, body)
 }
 
-// putBlob sends one storage request. Both kinds can be repeated safely: a block
-// is overwritten by its ID, and the list names the same blocks every time.
-func (c *MicrosoftClient) putBlob(ctx context.Context, signedURL string, body []byte) error {
+// parseSignedURL checks a storage address Partner Center handed out.
+func parseSignedURL(signedURL string) (*url.URL, error) {
+	target, err := url.Parse(signedURL)
+	if err != nil || target.Host == "" || (target.Scheme != "https" && !isLoopbackURL(signedURL)) {
+		return nil, errors.New("no usable address to upload files to came back from Partner Center")
+	}
+	// The signature can hold a bare +, which a query string reads as a space.
+	target.RawQuery = strings.ReplaceAll(target.RawQuery, "+", "%2B")
+	return target, nil
+}
+
+// putBlob sends one storage request. Every kind can be repeated safely: a whole
+// file or a block is overwritten, and a block list names the same blocks every
+// time.
+func (c *MicrosoftClient) putBlob(ctx context.Context, signedURL string, headers map[string]string, body []byte) error {
 	for attempt := 1; ; attempt++ {
-		status, retryAfter, err := c.putBlobOnce(ctx, signedURL, body)
+		status, retryAfter, err := c.putBlobOnce(ctx, signedURL, headers, body)
 		if err == nil {
 			return nil
 		}
@@ -383,10 +401,13 @@ func (c *MicrosoftClient) putBlob(ctx context.Context, signedURL string, body []
 	}
 }
 
-func (c *MicrosoftClient) putBlobOnce(ctx context.Context, signedURL string, body []byte) (status int, retryAfter string, err error) {
+func (c *MicrosoftClient) putBlobOnce(ctx context.Context, signedURL string, headers map[string]string, body []byte) (status int, retryAfter string, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, signedURL, bytes.NewReader(body))
 	if err != nil {
 		return 0, "", errors.New("the upload address is malformed")
+	}
+	for name, value := range headers {
+		req.Header.Set(name, value)
 	}
 	resp, err := c.upload.Do(req)
 	if err != nil {

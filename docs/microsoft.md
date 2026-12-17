@@ -10,6 +10,8 @@ How to connect `rollout` to Partner Center, and what it can do there today.
 - [Changing an app](#changing-an-app)
 - [Syncing a directory](#syncing-a-directory)
 - [Images and trailers](#images-and-trailers)
+- [MSI and EXE apps](#msi-and-exe-apps)
+- [What each kind of app supports](#what-each-kind-of-app-supports)
 - [What the API cannot change](#what-the-api-cannot-change)
 - [Troubleshooting](#troubleshooting)
 
@@ -69,7 +71,9 @@ Everything can come from the environment, with no sign-in and no config file:
 | `MICROSOFT_TENANT_ID` | Entra tenant ID, or a verified domain of the tenant |
 | `MICROSOFT_CLIENT_ID` | client ID of the Entra application |
 | `MICROSOFT_CLIENT_SECRET` | the application's key |
+| `MICROSOFT_SELLER_ID` | seller ID of the account, only for [MSI and EXE apps](#msi-and-exe-apps) |
 | `MICROSOFT_API_BASE_URL` | endpoint override (tests), `https://` unless it is local |
+| `MICROSOFT_EXE_API_BASE_URL` | the same for the API of MSI and EXE apps |
 | `ROLLOUT_TOKEN_STORE` | where the saved key lives |
 
 The IDs can also be written by hand:
@@ -78,6 +82,7 @@ The IDs can also be written by hand:
 [microsoft]
 tenant_id = "00000000-0000-0000-0000-000000000000"
 client_id = "00000000-0000-0000-0000-000000000000"
+seller_id = "12345678"   # only for MSI and EXE apps
 ```
 
 Environment variables win over saved values. A `client_secret` in the TOML file
@@ -125,15 +130,35 @@ are missing, so a setup that only uses Google Play needs no changes.
 
 These use the
 [submission API for packaged (MSIX) apps](https://learn.microsoft.com/en-us/windows/uwp/monetize/manage-app-submissions).
-MSI and EXE apps have a separate API, which `rollout` does not support yet. It
-cannot list apps either, so do not read a missing one as proof that it does not
-exist. Packages, prices, package flights and gradual rollouts are not supported
-yet.
+Packages, prices, package flights and gradual rollouts are not supported yet.
 
 Every command takes `--app` with the Store ID that `rollout microsoft apps`
 shows. There is no default app.
 
+MSI and EXE apps have a separate API and commands of their own:
+
+| CLI | MCP | What it does |
+| --- | --- | --- |
+| `rollout microsoft exe listing` | `microsoft_exe_listing` | listing text in the draft, by locale |
+| `rollout microsoft exe listing set` | `microsoft_update_exe_listing` | change one locale's text |
+| `rollout microsoft exe listing sync` | `microsoft_sync_exe_listing` | sync a directory with several locales, text and images |
+| `rollout microsoft exe images` | `microsoft_exe_images` | screenshots and logos in the draft, with locale, type, position and size |
+| `rollout microsoft exe images upload` | `microsoft_upload_exe_images` | add images, or replace some |
+| `rollout microsoft exe images reorder` | `microsoft_reorder_exe_images` | change the order |
+| `rollout microsoft exe images delete` | `microsoft_delete_exe_images` | remove images by position |
+| `rollout microsoft exe details` | `microsoft_exe_details` | category, contacts, privacy policy, declarations, hardware, markets and pricing |
+| `rollout microsoft exe details set` | `microsoft_update_exe_details` | change those, except pricing |
+| `rollout microsoft exe submission status` | `microsoft_exe_submission_status` | whether the draft is complete, and how a submission is doing |
+| `rollout microsoft exe submission submit` | `microsoft_submit_exe` | send the whole draft to certification |
+
+These take `--app` with the app's product ID, and work on a draft. See
+[MSI and EXE apps](#msi-and-exe-apps). That API cannot list apps, so do not read
+one that `microsoft apps` leaves out as proof that it does not exist.
+
 ## Changing an app
+
+This section is about packaged apps. [MSI and EXE apps](#msi-and-exe-apps) work
+differently.
 
 ```bash
 rollout microsoft listing set --app 9NBLGGH4R315 --locale en-us \
@@ -272,7 +297,110 @@ thumbnail. The video itself must be 1920×1080 as well, which Partner Center
 checks and `rollout` does not. The API accepts trailers only for apps that
 Microsoft has given the permission, and `rollout` says so when one has not.
 
+## MSI and EXE apps
+
+Apps that install with an MSI or EXE file use the
+[Store submission API for MSI and EXE apps](https://learn.microsoft.com/en-us/windows/apps/publish/store-submission-api).
+It takes the same sign-in, and two more IDs:
+
+- **The seller ID** of the Partner Center account, a number under **Account
+  settings → Legal info**. Save it once with `rollout config microsoft
+  set-seller-id <id>`, or set `MICROSOFT_SELLER_ID`.
+- **The product ID** of the app, for `--app`. It is a GUID, and part of the app's
+  address in Partner Center. The Store ID does not work here.
+
+As for packaged apps, the first submission has to be completed in Partner Center.
+
+```bash
+app=12345678-1234-1234-1234-123456789012
+rollout microsoft exe listing set --app $app --locale en-us \
+  --release-notes "Faster startup"                 # preview
+rollout confirm <token>                             # saves the draft
+rollout microsoft exe submission submit --app $app  # preview of the whole draft
+rollout confirm <token>                             # first confirmation
+rollout confirm <second token>                      # sends it to certification
+rollout microsoft exe submission status --app $app --submission <id>
+```
+
+**Edits only change the draft.** It is the same draft that Partner Center shows,
+so you can look at it there before you submit. Several edits can go into one
+submission.
+
+**Submitting takes the whole draft.** That includes whatever was changed in
+Partner Center. The API cannot show the published version, so `rollout` cannot
+tell you what is different from it. The preview lists everything in the draft
+instead, with long texts shortened. Submitting takes two confirmations, and a
+submission cannot be withdrawn through the API.
+
+**A failed edit is put back.** The API saves one listing or one set of images at
+a time. When a later step fails, `rollout` restores what it had already changed,
+compares the draft with how it was, and says whether that worked. Microsoft does
+not say whether a removed image can be put back, so check the draft when the
+error tells you to.
+
+**One submission at a time.** While one is in progress, or while the draft is
+incomplete, the API takes no changes. `submission status` shows why.
+
+| Stage | Meaning |
+| --- | --- |
+| `draft` | nothing is in progress |
+| `in_progress` | in certification or being published; the API does not say which |
+| `retrying` | publication failed and Microsoft tries again |
+| `published`, `failed` | ended |
+
+Once a submission has ended, ask for it by ID with `--submission`.
+
+A synced directory has the same form as for packaged apps, with these files:
+
+| File | Limit |
+| --- | --- |
+| `description.txt`, `license_terms.txt` | 10,000 characters; neither can be empty |
+| `short_description.txt` | 1,000 characters |
+| `release_notes.txt` | 1,500 characters |
+| `features.txt` | 20 lines of 200 characters |
+| `keywords.txt` | 7 lines of 30 characters, and 21 different words in total |
+| `developed_by.txt` | 255 characters |
+| `copyright.txt`, `contact_info.txt` | 200 characters |
+| `sort_title.txt` | none documented |
+
+A new locale needs `description.txt`, `license_terms.txt`, a screenshot and a
+square logo.
+
+| Image type | Shape | Per locale |
+| --- | --- | --- |
+| `Screenshot` | not checked | 10, at least 1 |
+| `StoreLogoSquare` (box art) | 1:1 | 1, required |
+| `StoreLogo9x16` (poster) | 2:3 | 1 |
+
+Microsoft publishes no pixel sizes for these apps. Partner Center decides. To
+recognize an image that is already in the draft, `rollout` downloads the ones of
+the same size and compares them. When that does not work, it uploads the file
+again.
+
+## What each kind of app supports
+
+| | Packaged (MSIX) | MSI and EXE |
+| --- | --- | --- |
+| Reads show | the published version | the draft |
+| Confirming a change | sends it to certification | saves the draft |
+| Listing text | yes | yes |
+| App name in the listing | one of the reserved names | Partner Center only |
+| Screenshots and logos | yes, with captions | yes, without captions |
+| Promotional images, trailers | yes | not in the API |
+| Category | yes | yes, with a subcategory |
+| Website, support contact, privacy policy | Partner Center only | yes |
+| Certification notes, declarations | yes | yes |
+| Hardware | preferences | required and recommended devices |
+| Memory, DirectX and processor requirements | listing text (`minimum_hardware`) | shown before submitting; change them in Partner Center |
+| Visibility | public, private or hidden | discoverable, or by link only |
+| Markets | yes | yes, including future ones |
+| Publication date | yes | not in the API |
+| Removing a locale | Partner Center only | Partner Center only |
+| Prices, packages | not yet | not yet |
+
 ## What the API cannot change
+
+For packaged apps:
 
 - **Website, support contact and privacy policy** of a packaged app. The API
   accepts them and ignores them, so `rollout` refuses them. Use Partner Center →
@@ -309,6 +437,13 @@ Microsoft has given the permission, and `rollout` says so when one has not.
   published.
 - **409 from Partner Center.** The API does not support apps that use mandatory
   app updates or Store-managed consumable add-ons.
+- **401 or 403 for an MSI or EXE app only.** Check the seller ID. It has to be
+  the number of the account the Entra application was added to.
+- **The draft is incomplete.** Something is missing that the API wants before it
+  accepts any change. Fix it in Partner Center, then run the command again.
+- **The draft could not be put back completely.** A change to an MSI or EXE app
+  failed halfway. Nothing was submitted. The message names what is still
+  different; correct it in Partner Center before you submit.
 - **The saved client secret belongs to another application.** The config or
   environment names a different client ID than the one that signed in. Sign in
   again, or set `MICROSOFT_CLIENT_SECRET`.

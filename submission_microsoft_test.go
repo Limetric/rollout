@@ -870,7 +870,7 @@ func TestMicrosoftBulkRemovalTakesTwoConfirmations(t *testing.T) {
 			dir := t.TempDir()
 			path := writePNG(t, filepath.Join(dir, "en-us/images/Screenshot/1.png"), 1920, 1080, "kept")
 			writePNG(t, filepath.Join(dir, "en-us/images/StoreLogoSquare.png"), 1080, 1080, "logo")
-			rule, _ := microsoftImageRuleFor("Screenshot")
+			rule, _ := packagedSchema.imageRule("Screenshot")
 			file, err := stageMicrosoftImage(path, "en-us", rule)
 			if err != nil {
 				t.Fatal(err)
@@ -935,7 +935,7 @@ func TestMicrosoftRecognizesItsOwnUploads(t *testing.T) {
 	f := newSubmissionFake(t)
 	dir := t.TempDir()
 	shot := writePNG(t, filepath.Join(dir, "en-us/images/Screenshot/1.png"), 1920, 1080, "shot")
-	rule, _ := microsoftImageRuleFor("Screenshot")
+	rule, _ := packagedSchema.imageRule("Screenshot")
 	staged, err := stageMicrosoftImage(shot, "en-us", rule)
 	if err != nil {
 		t.Fatal(err)

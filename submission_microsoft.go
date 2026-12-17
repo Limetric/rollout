@@ -42,6 +42,9 @@ func resolveMicrosoftAppID(id string) (string, error) {
 	if id == "" {
 		return "", fmt.Errorf("an app ID is required — pass --app with the Store ID that `rollout microsoft apps` shows")
 	}
+	if guidPattern.MatchString(id) {
+		return "", fmt.Errorf("%s is the product ID of an MSI or EXE app — use the commands under `rollout microsoft exe`, or pass the Store ID of a packaged app", id)
+	}
 	if !microsoftAppIDPattern.MatchString(id) {
 		return "", fmt.Errorf("%q is not a Store ID — it looks like 9NBLGGH4R315; `rollout microsoft apps` lists them", id)
 	}
@@ -52,7 +55,7 @@ func (c *MicrosoftClient) getApplication(ctx context.Context, appID string) (mic
 	var app microsoftApplication
 	err := c.do(ctx, http.MethodGet, "applications/"+appID, nil, nil, &app)
 	if isMicrosoftNotFound(err) {
-		return app, fmt.Errorf("no packaged (MSIX) app %s in this account — `rollout microsoft apps` lists them; MSI and EXE apps are not supported yet: %w", appID, err)
+		return app, fmt.Errorf("no packaged (MSIX) app %s in this account — `rollout microsoft apps` lists them; MSI and EXE apps are under `rollout microsoft exe`: %w", appID, err)
 	}
 	return app, err
 }
@@ -130,7 +133,7 @@ func (s microsoftSubmission) requireLocale(locale string) (string, error) {
 	}
 	key, ok := s.findLocale(locale)
 	if !ok {
-		return "", fmt.Errorf("the published submission has no %s listing — it has %s; `rollout microsoft listing sync --add-locales` can add one", locale, strings.Join(s.locales(), ", "))
+		return "", fmt.Errorf("this app has no %s listing — it has %s; `listing sync --add-locales` can add one", locale, strings.Join(s.locales(), ", "))
 	}
 	return key, nil
 }
@@ -263,7 +266,11 @@ func imagesByType(images []any) map[string]any {
 
 // digest identifies the publishable content of a submission.
 func (s microsoftSubmission) digest() (string, error) {
-	data, err := json.Marshal(s.canonical())
+	return jsonDigest(s.canonical())
+}
+
+func jsonDigest(canonical map[string]any) (string, error) {
+	data, err := json.Marshal(canonical)
 	if err != nil {
 		return "", err
 	}
@@ -274,6 +281,11 @@ func (s microsoftSubmission) digest() (string, error) {
 // submissionDifferences names the fields in which two submissions would publish
 // something different, such as listings.en-us.baseListing.description.
 func submissionDifferences(a, b microsoftSubmission) []string {
+	return jsonDifferences(a.canonical(), b.canonical())
+}
+
+// jsonDifferences names the paths at which two canonical documents differ.
+func jsonDifferences(a, b map[string]any) []string {
 	var out []string
 	var walk func(path string, a, b any)
 	walk = func(path string, a, b any) {
@@ -299,7 +311,7 @@ func submissionDifferences(a, b microsoftSubmission) []string {
 			out = append(out, path)
 		}
 	}
-	walk("", a.canonical(), b.canonical())
+	walk("", a, b)
 	return out
 }
 

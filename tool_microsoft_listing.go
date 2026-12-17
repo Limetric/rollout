@@ -60,25 +60,29 @@ func runMicrosoftListing(ctx context.Context, c *MicrosoftClient, args Microsoft
 		return MicrosoftListingResult{}, err
 	}
 	for _, locale := range locales {
-		base := sub.baseListing(locale)
-		fields := map[string]any{}
-		for _, field := range microsoftListingFields {
-			if value := base[field.Key]; value != nil {
-				fields[field.Name] = value
-			}
-		}
-		listing := MicrosoftListing{}
-		data, err := json.Marshal(fields)
-		if err == nil {
-			err = json.Unmarshal(data, &listing)
-		}
-		if err != nil {
+		var listing MicrosoftListing
+		if err := packagedSchema.readFields(sub.baseListing(locale), &listing); err != nil {
 			return MicrosoftListingResult{}, fmt.Errorf("read the %s listing: %w", locale, err)
 		}
 		listing.Locale, listing.Images = locale, len(sub.listingImages(locale))
 		out.Listings = append(out.Listings, listing)
 	}
 	return out, nil
+}
+
+// readFields fills a result struct whose JSON names are the field names.
+func (s *microsoftSchema) readFields(listing map[string]any, out any) error {
+	fields := map[string]any{}
+	for _, field := range s.fields {
+		if value := listing[field.Key]; value != nil {
+			fields[field.Name] = value
+		}
+	}
+	data, err := json.Marshal(fields)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(data, out)
 }
 
 // selectLocales narrows a read to one locale. An app that was never published
@@ -117,49 +121,67 @@ type MicrosoftUpdateListingArgs struct {
 	Confirm             string   `json:"confirm,omitempty" jsonschema:"a confirm token returned by a previous preview call; omit to preview"`
 }
 
+// microsoftListingRequest is a change to one locale's text, with the values
+// given directly keyed by field name.
+type microsoftListingRequest struct {
+	locale   string
+	texts    map[string]string
+	lists    map[string][]string
+	clear    []string
+	fromFile string
+}
+
+func (a MicrosoftUpdateListingArgs) request() microsoftListingRequest {
+	return microsoftListingRequest{
+		locale: a.Locale, clear: a.Clear, fromFile: a.FromFile,
+		texts: map[string]string{
+			"title": a.Title, "description": a.Description, "short_description": a.ShortDescription,
+			"release_notes": a.ReleaseNotes, "short_title": a.ShortTitle, "sort_title": a.SortTitle,
+			"voice_title": a.VoiceTitle, "developed_by": a.DevelopedBy, "copyright": a.Copyright,
+			"license_terms": a.LicenseTerms,
+		},
+		lists: map[string][]string{
+			"features": a.Features, "keywords": a.Keywords,
+			"minimum_hardware": a.MinimumHardware, "recommended_hardware": a.RecommendedHardware,
+		},
+	}
+}
+
 // fields gathers the requested values by name from the arguments, the file and
 // the list of fields to clear.
-func (a MicrosoftUpdateListingArgs) fields() (map[string]any, error) {
+func (r microsoftListingRequest) fields(schema *microsoftSchema) (map[string]any, error) {
 	out := map[string]any{}
-	if a.FromFile != "" {
-		data, err := os.ReadFile(expandHome(a.FromFile))
+	if r.fromFile != "" {
+		data, err := os.ReadFile(expandHome(r.fromFile))
 		if err != nil {
-			return nil, fmt.Errorf("read listing file %q: %w", a.FromFile, err)
+			return nil, fmt.Errorf("read listing file %q: %w", r.fromFile, err)
 		}
 		var raw map[string]json.RawMessage
 		if err := json.Unmarshal(data, &raw); err != nil {
-			return nil, fmt.Errorf("parse listing file %q: %w", a.FromFile, err)
+			return nil, fmt.Errorf("parse listing file %q: %w", r.fromFile, err)
 		}
 		for name, value := range raw {
-			field, err := microsoftFieldNamed(name)
+			field, err := schema.field(name)
 			if err != nil {
-				return nil, fmt.Errorf("listing file %q: %w", a.FromFile, err)
+				return nil, fmt.Errorf("listing file %q: %w", r.fromFile, err)
 			}
 			if out[name], err = field.decode(value); err != nil {
-				return nil, fmt.Errorf("listing file %q: %w", a.FromFile, err)
+				return nil, fmt.Errorf("listing file %q: %w", r.fromFile, err)
 			}
 		}
 	}
-	for name, value := range map[string]string{
-		"title": a.Title, "description": a.Description, "short_description": a.ShortDescription,
-		"release_notes": a.ReleaseNotes, "short_title": a.ShortTitle, "sort_title": a.SortTitle,
-		"voice_title": a.VoiceTitle, "developed_by": a.DevelopedBy, "copyright": a.Copyright,
-		"license_terms": a.LicenseTerms,
-	} {
+	for name, value := range r.texts {
 		if value != "" {
 			out[name] = value
 		}
 	}
-	for name, value := range map[string][]string{
-		"features": a.Features, "keywords": a.Keywords,
-		"minimum_hardware": a.MinimumHardware, "recommended_hardware": a.RecommendedHardware,
-	} {
+	for name, value := range r.lists {
 		if len(value) > 0 {
 			out[name] = value
 		}
 	}
-	for _, name := range a.Clear {
-		field, err := microsoftFieldNamed(name)
+	for _, name := range r.clear {
+		field, err := schema.field(name)
 		if err != nil {
 			return nil, err
 		}
@@ -195,34 +217,35 @@ func runMicrosoftUpdateListing(ctx context.Context, c *MicrosoftClient, args Mic
 	if args.Confirm != "" {
 		return applyConfirmed(ctx, c, tool, args.Confirm)
 	}
-	appID, err := resolveMicrosoftAppID(args.AppID)
-	if err != nil {
-		return WriteResult{}, err
-	}
-	fields, err := args.fields()
+	return updateListing(tool, packagedSchema, args.request(), c.packagedTarget(ctx, tool, args.AppID))
+}
+
+// updateListing previews a change to one locale's text.
+func updateListing(tool string, schema *microsoftSchema, request microsoftListingRequest, open openTarget) (WriteResult, error) {
+	fields, err := request.fields(schema)
 	if err != nil {
 		return WriteResult{}, err
 	}
 	if len(fields) == 0 {
 		return WriteResult{}, fmt.Errorf("nothing to change — pass a listing field, --from-file or --clear")
 	}
-	base, err := c.writableBase(ctx, appID)
+	target, err := open()
 	if err != nil {
-		return WriteResult{}, toolError(tool, err)
+		return WriteResult{}, err
 	}
-	locale, err := base.sub.requireLocale(args.Locale)
+	locale, err := target.sub.requireLocale(request.locale)
 	if err != nil {
 		return WriteResult{}, err
 	}
 	var edits microsoftEdits
-	for _, field := range microsoftListingFields {
+	for _, field := range schema.fields {
 		if value, ok := fields[field.Name]; ok {
 			if err := edits.listing(locale).setField(locale, field, value); err != nil {
 				return WriteResult{}, err
 			}
 		}
 	}
-	return c.previewMicrosoftWrite(tool, appID, "Update the "+locale+" listing", base, edits, nil, false)
+	return target.preview(tool, "Update the "+locale+" listing", edits, nil, false)
 }
 
 // --- CLI front-end ---

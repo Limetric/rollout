@@ -17,7 +17,7 @@ import (
 
 // microsoftDetailFields maps each property to its argument name, in the order a
 // preview shows them.
-var microsoftDetailFields = []struct{ name, key string }{
+var microsoftDetailFields = []microsoftDetailField{
 	{"category", "applicationCategory"},
 	{"visibility", "visibility"},
 	{"publish_mode", "targetPublishMode"},
@@ -309,20 +309,12 @@ changed in Partner Center: the API ignores them.`,
 			return err
 		}
 		args := microsoftUpdateDetailsArgs
-		// A boolean flag is false whether it was given or not; only a given one
-		// is a change.
-		for name, dst := range map[string]**bool{
+		if err := readBoolFlags(cmd, map[string]**bool{
 			"automatic-backup": &args.AutomaticBackup, "removable-media": &args.RemovableMedia,
 			"game-dvr": &args.GameDVR, "external-purchases": &args.ExternalPurchases,
 			"accessibility-tested": &args.AccessibilityTested,
-		} {
-			if cmd.Flags().Changed(name) {
-				on, err := cmd.Flags().GetBool(name)
-				if err != nil {
-					return err
-				}
-				*dst = &on
-			}
+		}); err != nil {
+			return err
 		}
 		return runMicrosoftWrite(cmd, args, runMicrosoftUpdateDetails)
 	},

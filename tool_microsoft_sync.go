@@ -35,10 +35,10 @@ type microsoftLocaleDir struct {
 	images map[string][]string
 }
 
-// readMicrosoftDir reads the whole directory. Anything it does not recognize is
+// readDir reads the whole directory. Anything it does not recognize is
 // an error: skipping a misspelled file would report success for text that never
 // reached the Store.
-func readMicrosoftDir(dir string, locales []string) ([]microsoftLocaleDir, error) {
+func (s *microsoftSchema) readDir(dir string, locales []string) ([]microsoftLocaleDir, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, fmt.Errorf("read metadata directory %q: %w", dir, err)
@@ -57,7 +57,7 @@ func readMicrosoftDir(dir string, locales []string) ([]microsoftLocaleDir, error
 			return nil, fmt.Errorf("%q has two directories for the locale %s", dir, strings.ToLower(name))
 		}
 		found[strings.ToLower(name)] = true
-		locale, err := readMicrosoftLocaleDir(filepath.Join(dir, name), name)
+		locale, err := s.readLocaleDir(filepath.Join(dir, name), name)
 		if err != nil {
 			return nil, err
 		}
@@ -74,7 +74,7 @@ func readMicrosoftDir(dir string, locales []string) ([]microsoftLocaleDir, error
 	return out, nil
 }
 
-func readMicrosoftLocaleDir(dir, locale string) (microsoftLocaleDir, error) {
+func (s *microsoftSchema) readLocaleDir(dir, locale string) (microsoftLocaleDir, error) {
 	out := microsoftLocaleDir{name: locale, fields: map[string]any{}, images: map[string][]string{}}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -85,11 +85,11 @@ func readMicrosoftLocaleDir(dir, locale string) (microsoftLocaleDir, error) {
 		switch {
 		case strings.HasPrefix(name, "."):
 		case entry.IsDir() && name == "images":
-			if err := out.readImages(filepath.Join(dir, name)); err != nil {
+			if err := out.readImages(s, filepath.Join(dir, name)); err != nil {
 				return out, fmt.Errorf("%s: %w", locale, err)
 			}
 		case !entry.IsDir() && filepath.Ext(name) == ".txt":
-			field, err := microsoftFieldNamed(strings.TrimSuffix(name, ".txt"))
+			field, err := s.field(strings.TrimSuffix(name, ".txt"))
 			if err != nil {
 				return out, fmt.Errorf("%s: %w", filepath.Join(locale, name), err)
 			}
@@ -117,7 +117,7 @@ func readMicrosoftLocaleDir(dir, locale string) (microsoftLocaleDir, error) {
 }
 
 // readImages reads `<type>.png` and `<type>/*.png`.
-func (d *microsoftLocaleDir) readImages(dir string) error {
+func (d *microsoftLocaleDir) readImages(schema *microsoftSchema, dir string) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return err
@@ -131,7 +131,7 @@ func (d *microsoftLocaleDir) readImages(dir string) error {
 		if !entry.IsDir() {
 			kind = strings.TrimSuffix(name, filepath.Ext(name))
 		}
-		rule, err := microsoftImageRuleFor(kind)
+		rule, err := schema.imageRule(kind)
 		if err != nil {
 			return fmt.Errorf("images/%s: %w", name, err)
 		}
@@ -159,23 +159,24 @@ func runMicrosoftSyncListing(ctx context.Context, c *MicrosoftClient, args Micro
 	if args.Confirm != "" {
 		return applyConfirmed(ctx, c, tool, args.Confirm)
 	}
-	appID, err := resolveMicrosoftAppID(args.AppID)
-	if err != nil {
-		return WriteResult{}, err
-	}
+	return syncListing(tool, packagedSchema, args, c.packagedTarget(ctx, tool, args.AppID))
+}
+
+// syncListing previews the differences between a directory and the listings.
+func syncListing(tool string, schema *microsoftSchema, args MicrosoftSyncListingArgs, open openTarget) (WriteResult, error) {
 	if args.Dir == "" {
 		return WriteResult{}, fmt.Errorf("a directory is required — pass --dir metadata/microsoft")
 	}
 	if args.DeleteMissing && !args.Images {
 		return WriteResult{}, fmt.Errorf("delete_missing is about images — pass --images with it")
 	}
-	dirs, err := readMicrosoftDir(expandHome(args.Dir), args.Locales)
+	dirs, err := schema.readDir(expandHome(args.Dir), args.Locales)
 	if err != nil {
 		return WriteResult{}, err
 	}
-	base, err := c.writableBase(ctx, appID)
+	target, err := open()
 	if err != nil {
-		return WriteResult{}, toolError(tool, err)
+		return WriteResult{}, err
 	}
 	var edits microsoftEdits
 	var skipped []string
@@ -183,7 +184,7 @@ func runMicrosoftSyncListing(ctx context.Context, c *MicrosoftClient, args Micro
 		if len(dir.images) > 0 && !args.Images {
 			skipped = append(skipped, dir.name)
 		}
-		if err := planMicrosoftLocale(&edits, base.sub, dir, args); err != nil {
+		if err := target.planLocale(&edits, dir, args); err != nil {
 			return WriteResult{}, err
 		}
 	}
@@ -191,30 +192,36 @@ func runMicrosoftSyncListing(ctx context.Context, c *MicrosoftClient, args Micro
 	if len(skipped) > 0 {
 		warnings = append(warnings, fmt.Sprintf("images for %s are left alone; pass --images to sync them too", strings.Join(skipped, ", ")))
 	}
-	return c.previewMicrosoftWrite(tool, appID, "Sync the listings", base, edits, warnings, false)
+	return target.preview(tool, "Sync the listings", edits, warnings, false)
 }
 
-// planMicrosoftLocale adds one directory's differences to the edits.
-func planMicrosoftLocale(edits *microsoftEdits, sub microsoftSubmission, dir microsoftLocaleDir, args MicrosoftSyncListingArgs) error {
+// planLocale adds one directory's differences to the edits.
+func (t *microsoftTarget) planLocale(edits *microsoftEdits, dir microsoftLocaleDir, args MicrosoftSyncListingArgs) error {
+	sub := t.sub
 	locale, published := sub.findLocale(dir.name)
 	if !published {
 		locale = strings.ToLower(dir.name)
 		switch {
 		case !args.AddLocales:
-			return fmt.Errorf("%s is not a published locale — the app has %s; pass --add-locales to create it", dir.name, strings.Join(sub.locales(), ", "))
+			return fmt.Errorf("this app has no %s listing — it has %s; pass --add-locales to create it", dir.name, strings.Join(sub.locales(), ", "))
 		case !microsoftLocalePattern.MatchString(locale):
 			return fmt.Errorf("%q is not a locale such as en-us", dir.name)
-		case dir.fields["title"] == nil || dir.fields["description"] == nil:
-			return fmt.Errorf("a new %s listing needs title.txt and description.txt", dir.name)
-		case !args.Images || !slices.ContainsFunc(microsoftImageRules, func(r microsoftImageRule) bool {
+		case slices.ContainsFunc(t.schema.required, func(name string) bool { return dir.fields[name] == nil }):
+			return fmt.Errorf("a new %s listing needs %s.txt", dir.name, strings.Join(t.schema.required, ".txt and "))
+		case !args.Images || !slices.ContainsFunc(t.schema.images, func(r microsoftImageRule) bool {
 			return isScreenshotType(r.kind) && len(dir.images[r.kind]) > 0
 		}):
 			return fmt.Errorf("a new %s listing needs at least one screenshot — add images/Screenshot/01.png and pass --images", dir.name)
 		}
+		for _, rule := range t.schema.images {
+			if rule.required && len(dir.images[rule.kind]) == 0 {
+				return fmt.Errorf("a new %s listing needs images/%s.png", dir.name, rule.kind)
+			}
+		}
 		edits.listing(locale).Add = true
 	}
 
-	for _, field := range microsoftListingFields {
+	for _, field := range t.schema.fields {
 		value, ok := dir.fields[field.Name]
 		if !ok {
 			continue
@@ -229,10 +236,13 @@ func planMicrosoftLocale(edits *microsoftEdits, sub microsoftSubmission, dir mic
 
 	current := jsonList(sub.baseListing(locale)["images"])
 	had, screenshots := 0, 0
-	for _, rule := range microsoftImageRules {
-		items, err := planMicrosoftImages(locale, rule, imagesOfType(current, rule.kind), dir.images[rule.kind], args.DeleteMissing)
+	for _, rule := range t.schema.images {
+		items, err := t.planImages(locale, rule, imagesOfType(current, rule.kind), dir.images[rule.kind], args.DeleteMissing)
 		if err != nil {
 			return err
+		}
+		if rule.required && len(items) == 0 && len(imagesOfType(current, rule.kind)) > 0 {
+			return fmt.Errorf("that would leave the %s listing without a %s, and the Store requires one", locale, rule.kind)
 		}
 		if isScreenshotType(rule.kind) {
 			had += len(imagesOfType(current, rule.kind))
@@ -253,13 +263,12 @@ func planMicrosoftLocale(edits *microsoftEdits, sub microsoftSubmission, dir mic
 	return nil
 }
 
-// planMicrosoftImages works out one type's new sequence: the directory's files
+// planImages works out one type's new sequence: the directory's files
 // in order, then the published images it does not have, unless those are to go.
 //
-// The API reports no hash for a published image. rollout puts part of it in the
-// name of every file it uploads, so an image uploaded by an earlier sync is
-// recognized, and one that came from Partner Center counts as different.
-func planMicrosoftImages(locale string, rule microsoftImageRule, current []MicrosoftImage, files []string, deleteMissing bool) ([]microsoftImageItem, error) {
+// An image that cannot be recognized as the file counts as different; see
+// microsoftTarget.matches.
+func (t *microsoftTarget) planImages(locale string, rule microsoftImageRule, current []MicrosoftImage, files []string, deleteMissing bool) ([]microsoftImageItem, error) {
 	var items []microsoftImageItem
 	var staged []*microsoftFile
 	kept := map[int]bool{}
@@ -271,7 +280,7 @@ func planMicrosoftImages(locale string, rule microsoftImageRule, current []Micro
 		staged = append(staged, file)
 		item := microsoftImageItem{File: file}
 		for _, image := range current {
-			if !kept[image.Position] && image.holds(file) {
+			if !kept[image.Position] && t.matches(image, file) {
 				item = microsoftImageItem{Keep: image.Position}
 				kept[image.Position] = true
 				break

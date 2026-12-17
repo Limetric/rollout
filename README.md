@@ -38,7 +38,7 @@ You (or the agent) apply it on purpose, or it expires.
 | Platform | Setup guide | Surface |
 | --- | --- | --- |
 | Google Play | [`docs/play.md`](docs/play.md) | 83 tools — tracks, releases, listings, in-app products and subscriptions, reviews, Android vitals, and the CSV report exports |
-| Microsoft Store | [`docs/microsoft.md`](docs/microsoft.md) | Packaged (MSIX) apps: listings, images, trailers, properties and submission status. MSI and EXE apps, packages and pricing are not supported yet |
+| Microsoft Store | [`docs/microsoft.md`](docs/microsoft.md) | Listings, images, properties and submission status of packaged (MSIX) apps and of MSI and EXE apps, plus trailers for packaged ones. Packages and pricing are not supported yet |
 
 Each store is set up on its own and you only need the ones you use. Another
 store (App Store Connect is the obvious next one) is a set of new files rather

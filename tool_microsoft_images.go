@@ -39,7 +39,7 @@ func runMicrosoftImages(ctx context.Context, c *MicrosoftClient, args MicrosoftI
 		return MicrosoftImagesResult{}, err
 	}
 	if args.Type != "" {
-		rule, err := microsoftImageRuleFor(args.Type)
+		rule, err := packagedSchema.imageRule(args.Type)
 		if err != nil {
 			return MicrosoftImagesResult{}, err
 		}
@@ -58,42 +58,38 @@ func runMicrosoftImages(ctx context.Context, c *MicrosoftClient, args MicrosoftI
 
 // microsoftImageSet is the image set a write is about to change.
 type microsoftImageSet struct {
-	appID, locale string
-	rule          microsoftImageRule
-	base          *microsoftBase
-	current       []MicrosoftImage
+	*microsoftTarget
+	locale  string
+	rule    microsoftImageRule
+	current []MicrosoftImage
 }
 
-// imageSet resolves the app, locale and type a write names. Arguments are
+// openImageSet resolves the locale and type a write names. Arguments are
 // checked before the first request.
-func (c *MicrosoftClient) imageSet(ctx context.Context, tool, appID, locale, kind string) (*microsoftImageSet, error) {
-	appID, err := resolveMicrosoftAppID(appID)
+func openImageSet(schema *microsoftSchema, locale, kind string, open openTarget) (*microsoftImageSet, error) {
+	rule, err := schema.imageRule(kind)
 	if err != nil {
 		return nil, err
 	}
-	rule, err := microsoftImageRuleFor(kind)
+	target, err := open()
 	if err != nil {
 		return nil, err
 	}
-	base, err := c.writableBase(ctx, appID)
-	if err != nil {
-		return nil, toolError(tool, err)
-	}
-	key, err := base.sub.requireLocale(locale)
+	key, err := target.sub.requireLocale(locale)
 	if err != nil {
 		return nil, err
 	}
 	return &microsoftImageSet{
-		appID: appID, locale: key, rule: rule, base: base,
-		current: imagesOfType(jsonList(base.sub.baseListing(key)["images"]), rule.kind),
+		microsoftTarget: target, locale: key, rule: rule,
+		current: imagesOfType(jsonList(target.sub.baseListing(key)["images"]), rule.kind),
 	}, nil
 }
 
-// preview stages the set's new sequence.
-func (s *microsoftImageSet) preview(c *MicrosoftClient, tool, heading string, items []microsoftImageItem, scopedDelete bool) (WriteResult, error) {
+// arrange stages the set's new sequence.
+func (s *microsoftImageSet) arrange(tool, heading string, items []microsoftImageItem, scopedDelete bool) (WriteResult, error) {
 	var edits microsoftEdits
 	edits.listing(s.locale).Images = map[string][]microsoftImageItem{s.rule.kind: items}
-	return c.previewMicrosoftWrite(tool, s.appID, heading, s.base, edits, nil, scopedDelete)
+	return s.preview(tool, heading, edits, nil, scopedDelete)
 }
 
 // keepAll is the current sequence, unchanged.
@@ -135,6 +131,11 @@ func runMicrosoftUploadImages(ctx context.Context, c *MicrosoftClient, args Micr
 	if args.Confirm != "" {
 		return applyConfirmed(ctx, c, tool, args.Confirm)
 	}
+	return uploadImages(tool, packagedSchema, args, c.packagedTarget(ctx, tool, args.AppID))
+}
+
+// uploadImages previews adding files to a set, or swapping some out.
+func uploadImages(tool string, schema *microsoftSchema, args MicrosoftUploadImagesArgs, open openTarget) (WriteResult, error) {
 	switch {
 	case len(args.Files) == 0:
 		return WriteResult{}, fmt.Errorf("no files given — pass --file once per image")
@@ -145,7 +146,7 @@ func runMicrosoftUploadImages(ctx context.Context, c *MicrosoftClient, args Micr
 	case len(args.Captions) > 0 && len(args.Captions) != len(args.Files):
 		return WriteResult{}, fmt.Errorf("%d captions were given for %d files — pass one per file, empty where there is none", len(args.Captions), len(args.Files))
 	}
-	set, err := c.imageSet(ctx, tool, args.AppID, args.Locale, args.Type)
+	set, err := openImageSet(schema, args.Locale, args.Type, open)
 	if err != nil {
 		return WriteResult{}, err
 	}
@@ -173,7 +174,7 @@ func runMicrosoftUploadImages(ctx context.Context, c *MicrosoftClient, args Micr
 		}
 		if len(args.Replace) > 0 {
 			at := args.Replace[i]
-			if set.current[at-1].holds(file) {
+			if set.matches(set.current[at-1], file) {
 				// Replacing an image with itself can only be about its caption.
 				item = microsoftImageItem{Keep: at, SetCaption: len(args.Captions) > 0, Caption: item.Caption}
 			}
@@ -187,7 +188,7 @@ func runMicrosoftUploadImages(ctx context.Context, c *MicrosoftClient, args Micr
 			continue
 		}
 		for i, file := range staged {
-			if set.current[item.Keep-1].holds(file) && !slices.Contains(args.Replace, item.Keep) {
+			if set.matches(set.current[item.Keep-1], file) && !slices.Contains(args.Replace, item.Keep) {
 				return WriteResult{}, fmt.Errorf("%s %s: %q is already there at position %d", set.locale, set.rule.kind, args.Files[i], item.Keep)
 			}
 		}
@@ -198,7 +199,7 @@ func runMicrosoftUploadImages(ctx context.Context, c *MicrosoftClient, args Micr
 	if err := set.rule.checkCount(set.locale, len(items)); err != nil {
 		return WriteResult{}, err
 	}
-	return set.preview(c, tool, "Change the "+set.locale+" "+set.rule.kind+" images", items, false)
+	return set.arrange(tool, "Change the "+set.locale+" "+set.rule.kind+" images", items, false)
 }
 
 // checkDuplicates refuses the same content twice in one set, which would also
@@ -228,7 +229,12 @@ func runMicrosoftReorderImages(ctx context.Context, c *MicrosoftClient, args Mic
 	if args.Confirm != "" {
 		return applyConfirmed(ctx, c, tool, args.Confirm)
 	}
-	set, err := c.imageSet(ctx, tool, args.AppID, args.Locale, args.Type)
+	return reorderImages(tool, packagedSchema, args, c.packagedTarget(ctx, tool, args.AppID))
+}
+
+// reorderImages previews a new order for a set.
+func reorderImages(tool string, schema *microsoftSchema, args MicrosoftReorderImagesArgs, open openTarget) (WriteResult, error) {
+	set, err := openImageSet(schema, args.Locale, args.Type, open)
 	if err != nil {
 		return WriteResult{}, err
 	}
@@ -239,7 +245,7 @@ func runMicrosoftReorderImages(ctx context.Context, c *MicrosoftClient, args Mic
 	for _, position := range args.Order {
 		items = append(items, microsoftImageItem{Keep: position})
 	}
-	return set.preview(c, tool, "Reorder the "+set.locale+" "+set.rule.kind+" images", items, false)
+	return set.arrange(tool, "Reorder the "+set.locale+" "+set.rule.kind+" images", items, false)
 }
 
 // checkOrder validates a reordering: every position, once. A shorter list would
@@ -268,10 +274,15 @@ func runMicrosoftDeleteImages(ctx context.Context, c *MicrosoftClient, args Micr
 	if args.Confirm != "" {
 		return applyConfirmed(ctx, c, tool, args.Confirm)
 	}
+	return deleteImages(tool, packagedSchema, args, c.packagedTarget(ctx, tool, args.AppID))
+}
+
+// deleteImages previews removing images from a set.
+func deleteImages(tool string, schema *microsoftSchema, args MicrosoftDeleteImagesArgs, open openTarget) (WriteResult, error) {
 	if len(args.Positions) == 0 {
-		return WriteResult{}, fmt.Errorf("no positions given — pass --position with the ones to remove, as `rollout microsoft images` lists them")
+		return WriteResult{}, fmt.Errorf("no positions given — pass --position with the ones to remove, as the images command lists them")
 	}
-	set, err := c.imageSet(ctx, tool, args.AppID, args.Locale, args.Type)
+	set, err := openImageSet(schema, args.Locale, args.Type, open)
 	if err != nil {
 		return WriteResult{}, err
 	}
@@ -284,15 +295,18 @@ func runMicrosoftDeleteImages(ctx context.Context, c *MicrosoftClient, args Micr
 	if isScreenshotType(set.rule.kind) && len(items) == 0 && !hasOtherScreenshots(set) {
 		return WriteResult{}, fmt.Errorf("that would leave the %s listing without screenshots, and the Store requires one — upload a replacement with --replace instead", set.locale)
 	}
+	if set.rule.required && len(items) == 0 {
+		return WriteResult{}, fmt.Errorf("that would leave the %s listing without a %s, and the Store requires one — upload a replacement with --replace instead", set.locale, set.rule.kind)
+	}
 	// The images are named, so the tool name alone does not force a second
 	// confirmation. Removing several does; see dropsMedia.
-	return set.preview(c, tool, "Remove "+set.locale+" "+set.rule.kind+" images", items, true)
+	return set.arrange(tool, "Remove "+set.locale+" "+set.rule.kind+" images", items, true)
 }
 
 func isScreenshotType(kind string) bool { return strings.HasSuffix(kind, "Screenshot") }
 
 func hasOtherScreenshots(set *microsoftImageSet) bool {
-	return slices.ContainsFunc(set.base.sub.listingImages(set.locale), func(image MicrosoftImage) bool {
+	return slices.ContainsFunc(set.sub.listingImages(set.locale), func(image MicrosoftImage) bool {
 		return isScreenshotType(image.Type) && image.Type != set.rule.kind
 	})
 }

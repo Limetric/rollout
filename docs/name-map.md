@@ -190,6 +190,17 @@ developer account id (`--developer-id`, `PLAY_DEVELOPER_ID`, or
 | `rollout microsoft details` | `microsoft_details` |
 | `rollout microsoft details set` | `microsoft_update_details` |
 | `rollout microsoft submission status` | `microsoft_submission_status` |
+| `rollout microsoft exe listing` | `microsoft_exe_listing` |
+| `rollout microsoft exe listing set` | `microsoft_update_exe_listing` |
+| `rollout microsoft exe listing sync` | `microsoft_sync_exe_listing` |
+| `rollout microsoft exe images` | `microsoft_exe_images` |
+| `rollout microsoft exe images upload` | `microsoft_upload_exe_images` |
+| `rollout microsoft exe images reorder` | `microsoft_reorder_exe_images` |
+| `rollout microsoft exe images delete` | `microsoft_delete_exe_images` |
+| `rollout microsoft exe details` | `microsoft_exe_details` |
+| `rollout microsoft exe details set` | `microsoft_update_exe_details` |
+| `rollout microsoft exe submission status` | `microsoft_exe_submission_status` |
+| `rollout microsoft exe submission submit` | `microsoft_submit_exe` |
 
 ## Confirming a write from either front-end
 

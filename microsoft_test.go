@@ -36,7 +36,9 @@ type fakeStore struct {
 	minted    atomic.Int64
 	// entra and api override the default answers when set.
 	entra, api http.HandlerFunc
-	forms      []url.Values
+	// exe answers the API for MSI and EXE apps.
+	exe   http.HandlerFunc
+	forms []url.Values
 }
 
 func newFakeStore(t *testing.T) *fakeStore {
@@ -44,11 +46,23 @@ func newFakeStore(t *testing.T) *fakeStore {
 	f := &fakeStore{}
 	f.expiresIn.Store("3599")
 	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, microsoftExePath) {
+			if f.exe == nil {
+				t.Errorf("unexpected call to the MSI/EXE API: %s %s", r.Method, r.URL.Path)
+				return
+			}
+			f.exe(w, r)
+			return
+		}
 		if !strings.HasPrefix(r.URL.Path, "/"+microsoftAPIPath+"/") {
 			_ = r.ParseForm()
 			f.forms = append(f.forms, r.PostForm)
 			if f.entra != nil {
 				f.entra(w, r)
+				return
+			}
+			if r.URL.Path == "/"+testTenantID+"/oauth2/v2.0/token" {
+				writeJSON(w, http.StatusOK, `{"token_type":"Bearer","expires_in":3599,"access_token":"exe-token"}`)
 				return
 			}
 			if r.URL.Path != "/"+testTenantID+"/oauth2/token" {
@@ -99,7 +113,7 @@ func (f *fakeStore) client(t *testing.T, cfg *MicrosoftConfig) *MicrosoftClient 
 	}
 	// Only the API address changes, and only after the token source was built
 	// for the production one.
-	cfg.BaseURL = f.URL
+	cfg.BaseURL, cfg.ExeBaseURL = f.URL, f.URL
 	return c
 }
 

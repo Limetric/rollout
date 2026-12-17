@@ -31,6 +31,27 @@ type microsoftPayload struct {
 	Edits      microsoftEdits `json:"edits"`
 }
 
+// packagedTarget is the published version of a packaged app, as something to
+// edit.
+func (c *MicrosoftClient) packagedTarget(ctx context.Context, tool, appID string) openTarget {
+	return func() (*microsoftTarget, error) {
+		appID, err := resolveMicrosoftAppID(appID)
+		if err != nil {
+			return nil, err
+		}
+		base, err := c.writableBase(ctx, appID)
+		if err != nil {
+			return nil, toolError(tool, err)
+		}
+		return &microsoftTarget{
+			schema: packagedSchema, sub: base.sub, matches: MicrosoftImage.holds,
+			preview: func(tool, heading string, edits microsoftEdits, warnings []string, scopedDelete bool) (WriteResult, error) {
+				return c.previewMicrosoftWrite(tool, appID, heading, base, edits, warnings, scopedDelete)
+			},
+		}, nil
+	}
+}
+
 // previewMicrosoftWrite stages edits, or reports that there is nothing to do.
 func (c *MicrosoftClient) previewMicrosoftWrite(tool, appID, heading string, base *microsoftBase, edits microsoftEdits, warnings []string, scopedDelete bool) (WriteResult, error) {
 	after, err := base.sub.clone()
@@ -57,7 +78,7 @@ func (c *MicrosoftClient) previewMicrosoftWrite(tool, appID, heading string, bas
 
 	var summary strings.Builder
 	fmt.Fprintf(&summary, "%s of %s:", heading, base.app.PrimaryName)
-	for _, line := range edits.describeEdits(base.sub, after) {
+	for _, line := range edits.describeEdits(packagedSchema, base.sub, after) {
 		fmt.Fprintf(&summary, "\n  %s", line)
 	}
 	for _, warning := range warnings {
@@ -84,14 +105,24 @@ func (c *MicrosoftClient) platformName() string { return microsoftPlatformName }
 
 // applyMutation applies a confirmed write.
 func (c *MicrosoftClient) applyMutation(ctx context.Context, p *PendingMutation) (*applyOutcome, error) {
-	if p.Dispatch != dispatchMicrosoftSubmission {
+	switch p.Dispatch {
+	case dispatchMicrosoftSubmission:
+		return applyStaged(ctx, p, c.applySubmission)
+	case dispatchExeDraft:
+		return applyStaged(ctx, p, c.applyExeDraft)
+	case dispatchExeSubmit:
+		return applyStaged(ctx, p, c.applyExeSubmit)
+	default:
 		return nil, fmt.Errorf("unknown Microsoft Store operation %q — it was staged by another version of rollout; run the command again", p.Dispatch)
 	}
-	var payload microsoftPayload
+}
+
+func applyStaged[P any](ctx context.Context, p *PendingMutation, apply func(context.Context, P) (*applyOutcome, error)) (*applyOutcome, error) {
+	var payload P
 	if err := json.Unmarshal(p.Payload, &payload); err != nil {
 		return nil, fmt.Errorf("decode the staged write: %w", err)
 	}
-	return c.applySubmission(ctx, payload)
+	return apply(ctx, payload)
 }
 
 func (c *MicrosoftClient) applySubmission(ctx context.Context, payload microsoftPayload) (*applyOutcome, error) {
