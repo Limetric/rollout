@@ -41,7 +41,7 @@ const exeDraftJSON = `{
     "en-us": {"screenshots": [{"id": "s1", "w": 1920, "h": 1080}, {"id": "s2", "w": 1920, "h": 1080}, {"id": "s3", "w": 1366, "h": 768}], "storeLogos": [{"id": "l1", "w": 1080, "h": 1080}]},
     "de-de": {"screenshots": [{"id": "d1", "w": 1920, "h": 1080}], "storeLogos": [{"id": "l2", "w": 1080, "h": 1080}, {"id": "l3", "w": 720, "h": 1080}]}
   },
-  "packages": [{"packageId": "p1", "packageUrl": "https://contoso.com/setup.exe?token=s3cret", "packageType": "exe", "isSilentInstall": false, "installerParameters": "/S /norestart", "languages": ["en-us"], "architectures": ["X64"]}]
+  "packages": [{"packageId": "p1", "packageUrl": "https://contoso.com/setup.exe?token=s3cret", "packageType": "exe", "isSilentInstall": false, "installerParameters": "/S CONFIGURL=https://contoso.com/config?channel=s3cret", "genericDocUrl": "https://contoso.com/errors", "languages": ["en-us"], "architectures": ["X64"]}]
 }`
 
 type exeFakeAsset struct {
@@ -673,6 +673,16 @@ func TestExeEditsByOthersSurvive(t *testing.T) {
 			kept:  func(f *exeFake) bool { return f.draft.Listings["fr-fr"]["whatsNew"] == "Theirs" },
 			calls: "PATCH /metadata, POST /listings/assets/create, BLOB PUT primary.example/new1, BLOB PUT primary.example/new2, PUT /listings/assets/commit",
 			want:  "fr-fr listing text: no longer what was saved, so left alone"},
+		"images, not the text, of a locale": {preview: func(t *testing.T, f *exeFake) WriteResult {
+			dir := writeTree(t, map[string]string{"en-us/release_notes.txt": "Faster"})
+			writePNG(t, filepath.Join(dir, "en-us/images/Screenshot/01.png"), 1920, 1080, "new")
+			return previewExe(f, runExeSyncListing, ExeSyncListingArgs{AppID: testExeID, Dir: dir, Images: true})
+		}, at: "PUT /listings/assets/commit", edit: logo, fails: true,
+			kept: func(f *exeFake) bool {
+				return f.ids("en-us", "storeLogos") == "theirs" && f.draft.Listings["en-us"]["whatsNew"] == "First release"
+			},
+			calls: "PATCH /metadata, POST /listings/assets/create, BLOB PUT primary.example/new1, PUT /listings/assets/commit, PATCH /metadata",
+			want:  "en-us images: no longer what was saved, so left alone"},
 		"images added to a new listing": {preview: add, at: "BLOB PUT", skip: 1,
 			edit: func(f *exeFake) {
 				f.draft.Assets["fr-fr"]["screenshots"] = []exeFakeAsset{{ID: "theirs", W: 1920, H: 1080}}
@@ -1064,6 +1074,34 @@ func TestExeNewImageIDs(t *testing.T) {
 	}
 }
 
+// Recognizing images under a new ID means downloading them. An edit made during
+// that time counts too.
+func TestExeEditDuringTheComparison(t *testing.T) {
+	f := newExeFake(t)
+	file := writePNG(t, filepath.Join(t.TempDir(), "1.png"), 1920, 1080, "one")
+	res := previewExe(f, runExeUploadImages, ExeUploadImagesArgs{AppID: testExeID, Locale: "en-us", Type: "Screenshot", Files: []string{file}})
+	problem := exeProblemAfter(f, 3)
+	f.intercept = func(w http.ResponseWriter, r *http.Request, call string) bool {
+		switch call {
+		case "PUT /listings/assets/commit":
+			f.commitAssets(jsonObject(f.bodies[len(f.bodies)-1]["listingAssets"]))
+			f.draft.Assets["en-us"]["screenshots"][3].ID = "renamed"
+			f.blobs["renamed"] = f.blobs["new1"]
+			f.ok(w, nil)
+			return true
+		case "BLOB GET blobs.example/renamed":
+			f.draft.Assets["en-us"]["storeLogos"][0] = exeFakeAsset{ID: "theirs", W: 1080, H: 1080}
+		}
+		return problem(w, r, call)
+	}
+	if _, err := f.confirm(res.ConfirmToken); err == nil || !strings.Contains(err.Error(), "en-us images: no longer what was saved, so left alone") {
+		t.Errorf("error = %v", err)
+	}
+	if got := f.ids("en-us", "storeLogos"); got != "theirs" {
+		t.Errorf("their logo became %s", got)
+	}
+}
+
 func TestExeImageRules(t *testing.T) {
 	f := newExeFake(t)
 	dir := t.TempDir()
@@ -1423,7 +1461,7 @@ func TestExeSubmitShowsTheWholeDraft(t *testing.T) {
 		"category: DeveloperTools", "subcategory: Database", "website: https://contoso.com", "support_contact: help@contoso.com",
 		"certification_notes: 14 characters (text not shown)", "depends_on_drivers: true", "required_hardware: Touch", "recommended_hardware: Mouse",
 		"discoverability: DISCOVERABLE", "markets (3): BR, DE, US", "system requirement Memory: minimum 1GB, recommended 4GB",
-		"pricing: PAID", "free_trial: NO_FREE_TRIAL", "package exe X64 for en-us: https://contoso.com/setup.exe", "(values not shown): listings.en-us.futureField\n", "silent without arguments: false; installer arguments: /S /norestart", "nobody should edit the app in Partner Center while you confirm", "cannot show what is published",
+		"pricing: PAID", "free_trial: NO_FREE_TRIAL", "package exe X64 for en-us: https://contoso.com/setup.exe", "(values not shown): listings.en-us.futureField\n", "installer arguments: /S CONFIGURL=https://contoso.com/config (NOT SHOWN", "for en-us: https://contoso.com/setup.exe (NOT SHOWN", "error codes explained at: https://contoso.com/errors\n", "nobody should edit the app in Partner Center while you confirm", "cannot show what is published",
 	} {
 		if !strings.Contains(preview, want) {
 			t.Errorf("the preview lacks %q:\n%s", want, preview)

@@ -255,6 +255,8 @@ type exeWrite struct {
 	after microsoftSubmission
 	// uploaded holds the file of each new image, by its ID.
 	uploaded map[string]*microsoftFile
+	// hashes holds the content hash of images that had to be downloaded.
+	hashes map[string]string
 	// done holds the finished steps.
 	done []exeStep
 }
@@ -264,8 +266,8 @@ type exeWrite struct {
 // made only while its part of the draft is as it was previewed, and taken back
 // only while that part is as the step left it.
 type exeStep struct {
-	// part names what the step changes, and locale the listing it is in.
-	part, locale string
+	// part names what the step changes.
+	part string
 	// before and after tell whether the part of a draft is what it was before
 	// this write, and what the step makes of it.
 	before, after func(context.Context, *exeDraft) bool
@@ -275,11 +277,11 @@ type exeStep struct {
 // step makes one change and remembers how to take it back, unless it
 // demonstrably never happened.
 func (w *exeWrite) step(ctx context.Context, s exeStep) error {
-	now, err := w.client.readExeDraft(ctx, w.appID)
+	now, unchanged, err := w.check(ctx, s.before)
 	if err != nil {
 		return err
 	}
-	if !s.before(ctx, now) {
+	if !unchanged {
 		return fmt.Errorf("somebody else changed the %s in the meantime", s.part)
 	}
 	for id, asset := range now.assets {
@@ -292,6 +294,36 @@ func (w *exeWrite) step(ctx context.Context, s exeStep) error {
 		w.done = append(w.done, s)
 	}
 	return err
+}
+
+// check reads the draft and tests it. A test that had to download images took a
+// while, so it is repeated on a fresh draft until it needs no download.
+func (w *exeWrite) check(ctx context.Context, test func(context.Context, *exeDraft) bool) (*exeDraft, bool, error) {
+	for range 5 {
+		now, err := w.client.readExeDraft(ctx, w.appID)
+		if err != nil {
+			return nil, false, err
+		}
+		known := len(w.hashes)
+		ok := test(ctx, now)
+		if !ok || len(w.hashes) == known {
+			return now, ok, nil
+		}
+	}
+	return nil, false, errors.New("the images in the draft keep changing")
+}
+
+// hash returns the content hash of an image, downloading it at most once.
+func (w *exeWrite) hash(ctx context.Context, asset exeAsset) string {
+	hash, known := w.hashes[asset.ID]
+	if !known {
+		if w.hashes == nil {
+			w.hashes = map[string]string{}
+		}
+		hash = w.client.hashAsset(ctx, asset.URL)
+		w.hashes[asset.ID] = hash
+	}
+	return hash
 }
 
 // samePart compares a part of two drafts, whatever the capitals of its keys.
@@ -459,7 +491,7 @@ func (w *exeWrite) saveListing(ctx context.Context, locale string) error {
 			undo = map[string]any{"listings": spell(previous)}
 		}
 		err := w.step(ctx, exeStep{
-			part: locale + " listing text", locale: locale,
+			part: locale + " listing text",
 			before: func(_ context.Context, now *exeDraft) bool {
 				return samePart(textPart(now.content, locale, edit), textPart(w.before.content, locale, edit))
 			},
@@ -496,7 +528,7 @@ func (w *exeWrite) saveListing(ctx context.Context, locale string) error {
 		undo = w.commitImages(locale, w.before.content, nil)
 	}
 	err = w.step(ctx, exeStep{
-		part: locale + " images", locale: locale,
+		part: locale + " images",
 		before: func(ctx context.Context, now *exeDraft) bool {
 			return w.sameImages(ctx, w.before.content, now, locale)
 		},
@@ -698,9 +730,9 @@ func (w *exeWrite) alignImages(ctx context.Context, want microsoftSubmission, go
 			if file != nil {
 				hash = file.SHA256
 			} else {
-				hash = w.client.hashAsset(ctx, w.before.assets[id].URL)
+				hash = w.hash(ctx, w.before.assets[id])
 			}
-			switch found := w.client.hashAsset(ctx, got.assets[candidate].URL); {
+			switch found := w.hash(ctx, got.assets[candidate]); {
 			case hash == "" || found == "":
 				unverified = append(unverified, fmt.Sprintf("%s %s %d", locale, kind, position+1))
 			case hash != found:
@@ -722,24 +754,19 @@ func (w *exeWrite) takeBack(ctx context.Context, cause error) error {
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
 	defer cancel()
-	var failed error
-	left := map[string]bool{}
+	var failed []string
 	for _, s := range slices.Backward(w.done) {
 		// The API takes no change while it is still processing the last one.
 		_, _ = w.client.awaitExeReady(ctx, w.appID)
-		now, err := w.client.readExeDraft(ctx, w.appID)
-		switch {
-		case err != nil:
-		case s.locale != "" && left[s.locale]:
-			continue
-		case !s.after(ctx, now) && !s.before(ctx, now):
-			left[s.locale] = true
-			err = fmt.Errorf("%s: no longer what was saved, so left alone in case somebody else changed it", s.part)
-		default:
+		_, ours, err := w.check(ctx, func(ctx context.Context, now *exeDraft) bool { return s.after(ctx, now) || s.before(ctx, now) })
+		if err == nil && !ours {
+			err = errors.New("no longer what was saved, so left alone in case somebody else changed it")
+		}
+		if err == nil {
 			err = s.undo(ctx)
 		}
-		if err != nil && failed == nil {
-			failed = err
+		if err != nil {
+			failed = append(failed, fmt.Sprintf("%s: %v", s.part, err))
 		}
 	}
 	const check = "check the draft in Partner Center before you submit it"
@@ -751,8 +778,8 @@ func (w *exeWrite) takeBack(ctx context.Context, cause error) error {
 	unverified := w.alignImages(ctx, w.before.content, now, slices.Sorted(maps.Keys(w.edits.Listings))...)
 	if diff := now.differences(w.before.content, w.before); len(diff) > 0 {
 		reason := ""
-		if failed != nil {
-			reason = fmt.Sprintf(" (%v)", failed)
+		if len(failed) > 0 {
+			reason = " (" + strings.Join(failed, "; ") + ")"
 		}
 		return fmt.Errorf("%w — the draft could not be put back completely%s and still differs in %s; %s", cause, reason, listSome(diff), check)
 	}
@@ -840,10 +867,10 @@ func (s *exeSubmission) describe() []string {
 	}
 	out = append(out, "pricing: "+orNone(content.text("availability/pricing")), "free_trial: "+orNone(content.text("availability/freeTrial")))
 	for _, pkg := range s.packages {
-		out = append(out, fmt.Sprintf("package %s %s for %s: %s", pkg.Type, strings.Join(pkg.Architectures, "/"), strings.Join(pkg.Languages, ", "), withoutQuery(pkg.URL)),
-			fmt.Sprintf("  silent without arguments: %t; installer arguments: %s", pkg.Silent, orNone(withoutSignatures(pkg.Parameters))))
+		out = append(out, fmt.Sprintf("package %s %s for %s: %s", pkg.Type, strings.Join(pkg.Architectures, "/"), strings.Join(pkg.Languages, ", "), markHidden(withoutQuery(pkg.URL), pkg.URL)),
+			fmt.Sprintf("  silent without arguments: %t; installer arguments: %s", pkg.Silent, orNone(markHidden(withoutSignatures(pkg.Parameters), pkg.Parameters))))
 		if pkg.ErrorsURL != "" {
-			out = append(out, "  error codes explained at: "+withoutQuery(pkg.ErrorsURL))
+			out = append(out, "  error codes explained at: "+markHidden(withoutQuery(pkg.ErrorsURL), pkg.ErrorsURL))
 		}
 	}
 	if len(s.packages) == 0 {
@@ -853,6 +880,14 @@ func (s *exeSubmission) describe() []string {
 		out = append(out, "set too, but not known to rollout (values not shown): "+strings.Join(slices.Sorted(maps.Keys(s.draft.unknown)), ", "))
 	}
 	return out
+}
+
+// markHidden says so when what is shown leaves out a part that may be secret.
+func markHidden(shown, full string) string {
+	if shown == full {
+		return shown
+	}
+	return shown + " (NOT SHOWN: the part of an address after \"?\" — check it in Partner Center before you confirm)"
 }
 
 // shorten keeps long texts from burying the rest of a preview.
