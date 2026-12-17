@@ -265,7 +265,51 @@ func (e *microsoftEdits) dropsMedia(before microsoftSubmission) bool {
 	return dropped > 1 || emptied
 }
 
-// --- listing fields ---
+// --- what each kind of app has ---
+
+// microsoftSchema is what one kind of app lets an edit change. Packaged apps and
+// MSI/EXE apps differ in their fields, limits and image types, and share the
+// code that validates, arranges and describes them.
+type microsoftSchema struct {
+	fields  []microsoftListingField
+	details []microsoftDetailField
+	images  []microsoftImageRule
+	// elsewhere explains the listing fields people will ask for that cannot be
+	// changed here.
+	elsewhere map[string]string
+	// required names the fields a new listing cannot do without.
+	required []string
+	// describe renders the changes to details that are no plain values, by key.
+	describe map[string]func(from, to any) []string
+}
+
+// microsoftTarget is what a write changes: the published version of a packaged
+// app, or the draft of an MSI or EXE app.
+type microsoftTarget struct {
+	schema *microsoftSchema
+	// sub is the current content, in the shape of a packaged app's submission.
+	sub microsoftSubmission
+	// matches reports whether an image already there is known to be the file.
+	matches func(MicrosoftImage, *microsoftFile) bool
+	// preview stages the edits, or reports that there is nothing to do.
+	preview func(tool, heading string, edits microsoftEdits, warnings []string, scopedDelete bool) (WriteResult, error)
+}
+
+// openTarget loads a target. Handlers call it once their own arguments are
+// known to be good, because it makes the first request.
+type openTarget func() (*microsoftTarget, error)
+
+// microsoftDetailField is one app-level property: its argument name, and its
+// key in the content an edit is applied to.
+type microsoftDetailField struct{ name, key string }
+
+const elsewherePrivacy = "can only be changed in Partner Center, under Properties — the API ignores it for packaged apps"
+
+var packagedSchema = &microsoftSchema{
+	fields: microsoftListingFields, details: microsoftDetailFields, images: microsoftImageRules,
+	elsewhere: map[string]string{"privacy_policy": elsewherePrivacy, "support_contact": elsewherePrivacy, "website": elsewherePrivacy},
+	required:  []string{"title", "description"},
+}
 
 // microsoftListingField describes one editable text field of a listing.
 type microsoftListingField struct {
@@ -279,13 +323,22 @@ type microsoftListingField struct {
 	Limit int
 	// Items is the most entries in a list.
 	Items int
+	// Words is the most different words across all entries of a list.
+	Words int
+	// Required says why the field cannot be empty. Empty means it can.
+	Required string
 }
+
+const (
+	requiredByStore = "the Store requires one"
+	requiredTitle   = "it has to be one of the names reserved for the app"
+)
 
 // The limits are the ones Microsoft documents for the same fields in Partner
 // Center: https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/add-and-edit-store-listing-info
 var microsoftListingFields = []microsoftListingField{
-	{Name: "title", Key: "title"},
-	{Name: "description", Key: "description", Limit: 10000},
+	{Name: "title", Key: "title", Required: requiredTitle},
+	{Name: "description", Key: "description", Limit: 10000, Required: requiredByStore},
 	{Name: "short_description", Key: "shortDescription", Limit: 1000},
 	{Name: "release_notes", Key: "releaseNotes", Limit: 1500},
 	{Name: "features", Key: "features", List: true, Limit: 200, Items: 20},
@@ -300,16 +353,16 @@ var microsoftListingFields = []microsoftListingField{
 	{Name: "recommended_hardware", Key: "recommendedHardware", List: true, Limit: 200, Items: 11},
 }
 
-func microsoftFieldNamed(name string) (microsoftListingField, error) {
+func (s *microsoftSchema) field(name string) (microsoftListingField, error) {
 	var names []string
-	for _, field := range microsoftListingFields {
+	for _, field := range s.fields {
 		if field.Name == name {
 			return field, nil
 		}
 		names = append(names, field.Name)
 	}
-	if name == "privacy_policy" || name == "support_contact" || name == "website" {
-		return microsoftListingField{}, fmt.Errorf("%s can only be changed in Partner Center, under Properties — the API ignores it for packaged apps", name)
+	if why := s.elsewhere[name]; why != "" {
+		return microsoftListingField{}, fmt.Errorf("%s %s", name, why)
 	}
 	return microsoftListingField{}, fmt.Errorf("unknown listing field %q — use one of %s", name, strings.Join(names, ", "))
 }
@@ -335,11 +388,17 @@ func (f microsoftListingField) check(locale string, value any) error {
 			return fmt.Errorf("%s %s is %d characters; the limit is %d", locale, at, n, f.Limit)
 		}
 	}
-	if f.Key == "title" && items[0] == "" {
-		return fmt.Errorf("%s title cannot be cleared — it has to be one of the names reserved for the app", locale)
+	if f.Required != "" && items[0] == "" {
+		return fmt.Errorf("%s %s cannot be cleared — %s", locale, f.Name, f.Required)
 	}
-	if f.Key == "description" && items[0] == "" {
-		return fmt.Errorf("%s description cannot be cleared — the Store requires one", locale)
+	if f.Words > 0 {
+		words := map[string]bool{}
+		for _, word := range strings.Fields(strings.ToLower(strings.Join(items, " "))) {
+			words[word] = true
+		}
+		if len(words) > f.Words {
+			return fmt.Errorf("%s %s use %d different words in total; the limit is %d", locale, f.Name, len(words), f.Words)
+		}
 	}
 	return nil
 }
@@ -376,7 +435,7 @@ var (
 // describeEdits lists what the edits change between two submissions, one line
 // each. It compares rather than repeating the request, so fields that already
 // hold the requested value are left out.
-func (e *microsoftEdits) describeEdits(before, after microsoftSubmission) []string {
+func (e *microsoftEdits) describeEdits(schema *microsoftSchema, before, after microsoftSubmission) []string {
 	var out []string
 	for _, locale := range slices.Sorted(maps.Keys(e.Listings)) {
 		edit := e.Listings[locale]
@@ -384,7 +443,7 @@ func (e *microsoftEdits) describeEdits(before, after microsoftSubmission) []stri
 			out = append(out, fmt.Sprintf("%s: new listing", locale))
 		}
 		was, is := before.baseListing(locale), after.baseListing(locale)
-		for _, field := range microsoftListingFields {
+		for _, field := range schema.fields {
 			if _, ok := edit.Fields[field.Key]; !ok {
 				continue
 			}
@@ -396,14 +455,18 @@ func (e *microsoftEdits) describeEdits(before, after microsoftSubmission) []stri
 			out = append(out, describeImageSet(locale, kind, jsonList(was["images"]), edit.Images[kind])...)
 		}
 	}
-	for _, field := range microsoftDetailFields {
+	for _, field := range schema.details {
 		if _, ok := e.Properties[field.key]; !ok {
+			continue
+		}
+		if describe := schema.describe[field.key]; describe != nil {
+			out = append(out, describe(before[field.key], after[field.key])...)
 			continue
 		}
 		from, to := fieldText(before[field.key]), fieldText(after[field.key])
 		switch {
 		case from == to:
-		case field.key == "notesForCertification":
+		case field.name == "certification_notes":
 			// Testers are often given a login here, and a preview ends up in
 			// the audit log.
 			out = append(out, fmt.Sprintf("%s: %d → %d characters (text not shown)", field.name, utf8.RuneCountInString(from), utf8.RuneCountInString(to)))

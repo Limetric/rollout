@@ -15,6 +15,9 @@ import (
 // the resource an access token has to be issued for.
 const defaultMicrosoftBaseURL = "https://manage.devcenter.microsoft.com"
 
+// defaultMicrosoftExeBaseURL serves the separate API for MSI and EXE apps.
+const defaultMicrosoftExeBaseURL = "https://api.store.microsoft.com"
+
 // microsoftConfigTable is the TOML table MicrosoftConfig occupies.
 const microsoftConfigTable = "microsoft"
 
@@ -24,6 +27,7 @@ const (
 	microsoftTenantEnv = "MICROSOFT_TENANT_ID"
 	microsoftClientEnv = "MICROSOFT_CLIENT_ID"
 	microsoftSecretEnv = "MICROSOFT_CLIENT_SECRET"
+	microsoftSellerEnv = "MICROSOFT_SELLER_ID"
 )
 
 var (
@@ -46,6 +50,11 @@ type MicrosoftConfig struct {
 	// BaseURL overrides the submission API endpoint. A loopback value puts the
 	// config in test mode.
 	BaseURL string `toml:"api_base_url"`
+	// SellerID is the Partner Center account's number. Only the API for MSI and
+	// EXE apps asks for it.
+	SellerID string `toml:"seller_id"`
+	// ExeBaseURL overrides the endpoint for MSI and EXE apps.
+	ExeBaseURL string `toml:"exe_api_base_url"`
 	// SecretInFile catches a client secret pasted into the TOML file. It is
 	// never used: a secret in a config file is a secret that gets committed, so
 	// its presence is reported instead of quietly honored.
@@ -80,13 +89,17 @@ func loadMicrosoftConfig(path string) (*MicrosoftConfig, error) {
 
 func (c *MicrosoftConfig) finalize() {
 	overlayEnv(map[string]*string{
-		microsoftTenantEnv:       &c.TenantID,
-		microsoftClientEnv:       &c.ClientID,
-		"MICROSOFT_API_BASE_URL": &c.BaseURL,
+		microsoftTenantEnv:           &c.TenantID,
+		microsoftClientEnv:           &c.ClientID,
+		microsoftSellerEnv:           &c.SellerID,
+		"MICROSOFT_API_BASE_URL":     &c.BaseURL,
+		"MICROSOFT_EXE_API_BASE_URL": &c.ExeBaseURL,
 	})
 	c.TenantID = strings.TrimSpace(c.TenantID)
 	c.ClientID = strings.TrimSpace(c.ClientID)
+	c.SellerID = strings.TrimSpace(c.SellerID)
 	c.BaseURL = normalizeBaseURL(c.BaseURL, defaultMicrosoftBaseURL)
+	c.ExeBaseURL = normalizeBaseURL(c.ExeBaseURL, defaultMicrosoftExeBaseURL)
 	c.resolveSecret()
 }
 
@@ -128,10 +141,42 @@ func (c *MicrosoftConfig) validate() error {
 	if c.isTest() {
 		return nil
 	}
-	// Every request carries a live access token.
-	if u, err := url.Parse(c.BaseURL); err != nil || u.Scheme != "https" || u.Host == "" {
-		return errors.New("the Microsoft Store API address must start with https:// — correct or remove MICROSOFT_API_BASE_URL / [microsoft].api_base_url")
+	if err := requireHTTPS(c.BaseURL, "MICROSOFT_API_BASE_URL / [microsoft].api_base_url"); err != nil {
+		return err
 	}
+	return c.validateCredentials()
+}
+
+// validateExe reports whether the config can be used for MSI and EXE apps,
+// whose API has an address of its own and needs the seller ID as well. It is
+// checked when one of their commands runs, so that everything else works
+// without a seller ID.
+func (c *MicrosoftConfig) validateExe() error {
+	if c.SellerID == "" {
+		return fmt.Errorf("MSI and EXE apps need the seller ID of the Partner Center account — find it under Account settings → Legal info, then run `rollout config microsoft set-seller-id` or set %s", microsoftSellerEnv)
+	}
+	if err := validateMicrosoftSellerID(c.SellerID); err != nil {
+		return err
+	}
+	if isLoopbackURL(c.ExeBaseURL) {
+		return nil
+	}
+	if err := requireHTTPS(c.ExeBaseURL, "MICROSOFT_EXE_API_BASE_URL / [microsoft].exe_api_base_url"); err != nil {
+		return err
+	}
+	return c.validateCredentials()
+}
+
+// requireHTTPS checks an API address: every request to it carries a live access
+// token.
+func requireHTTPS(address, setting string) error {
+	if u, err := url.Parse(address); err != nil || u.Scheme != "https" || u.Host == "" {
+		return fmt.Errorf("the Microsoft Store API address must start with https:// — correct or remove %s", setting)
+	}
+	return nil
+}
+
+func (c *MicrosoftConfig) validateCredentials() error {
 	if c.TenantID == "" && c.ClientID == "" && c.clientSecret == "" && c.secretErr == nil {
 		return fmt.Errorf("no Microsoft Store credentials — run `rollout login microsoft`, or set %s, %s and %s", microsoftTenantEnv, microsoftClientEnv, microsoftSecretEnv)
 	}
@@ -172,6 +217,15 @@ func validateMicrosoftClientID(id string) error {
 	return errors.New("the client ID is not a GUID — copy it from Partner Center → Account settings → Users → your Entra application, and check that it was not swapped with the key")
 }
 
+var microsoftSellerPattern = regexp.MustCompile(`^[0-9]{1,20}$`)
+
+func validateMicrosoftSellerID(id string) error {
+	if microsoftSellerPattern.MatchString(id) {
+		return nil
+	}
+	return errors.New("the seller ID is not a number — copy it from Partner Center → Account settings → Legal info")
+}
+
 // isTest reports whether the API endpoint is local, in which case there is
 // nothing to authenticate to.
 func (c *MicrosoftConfig) isTest() bool { return isLoopbackURL(c.BaseURL) }
@@ -198,6 +252,10 @@ func microsoftSettings(cfg *MicrosoftConfig) [][2]string {
 		}
 		return orNone(id)
 	}
+	seller := "(not set — only needed for MSI and EXE apps)"
+	if cfg.SellerID != "" {
+		seller = showID(cfg.SellerID, validateMicrosoftSellerID)
+	}
 	var location string
 	if path, err := tokenStorePath(microsoftPlatformName); err != nil {
 		location = fmt.Sprintf("unavailable — %v", err)
@@ -212,6 +270,8 @@ func microsoftSettings(cfg *MicrosoftConfig) [][2]string {
 		{"client secret:      ", cfg.secretSource},
 		{"secret store:       ", location},
 		{"api base url:       ", cfg.BaseURL},
+		{"seller id:          ", seller},
+		{"msi/exe base url:   ", cfg.ExeBaseURL},
 	}
 }
 

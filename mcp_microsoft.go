@@ -57,5 +57,39 @@ func registerMicrosoftTools(ctx context.Context, reg *toolRegistrar) error {
 	addTool(reg, client, "update_details",
 		"Change a packaged app's category, declarations, certification notes, visibility, market availability or publication timing. Prices and packages are never touched. Returns a preview and a confirm token; confirming sends a new submission to certification.",
 		runMicrosoftUpdateDetails)
+
+	addTool(reg, client, "exe_listing",
+		"Read the listing text in the draft of an MSI or EXE app, per locale. The published version cannot be read.",
+		runExeListing)
+	addTool(reg, client, "exe_images",
+		"List the screenshots and logos in the draft of an MSI or EXE app with their locale, type, position and size.",
+		runExeImages)
+	addTool(reg, client, "exe_details",
+		"Read the properties in the draft of an MSI or EXE app: category, website, support and privacy links, declarations, hardware, markets and pricing.",
+		runExeDetails)
+	addTool(reg, client, "exe_submission_status",
+		"Show whether the draft of an MSI or EXE app is complete, and whether a submission is in progress, published or failed.",
+		runExeSubmissionStatus)
+	addTool(reg, client, "update_exe_listing",
+		"Change one locale's listing text in the draft of an MSI or EXE app. Fields left out keep their value; name a field in clear to empty it. Returns a preview and a confirm token; confirming saves the draft and does not submit it.",
+		runExeUpdateListing)
+	addTool(reg, client, "sync_exe_listing",
+		"Reconcile a local metadata directory with the draft listings of an MSI or EXE app. Returns a preview and a confirm token; confirming saves the draft and does not submit it.",
+		runExeSyncListing)
+	addTool(reg, client, "upload_exe_images",
+		"Add PNG screenshots or logos to the draft of an MSI or EXE app, or replace the ones at given positions. Returns a preview and a confirm token; confirming saves the draft and does not submit it.",
+		runExeUploadImages)
+	addTool(reg, client, "reorder_exe_images",
+		"Change the order of screenshots in the draft of an MSI or EXE app. Returns a preview and a confirm token; confirming saves the draft and does not submit it.",
+		runExeReorderImages)
+	addTool(reg, client, "delete_exe_images",
+		"Remove images from the draft of an MSI or EXE app by position. Returns a preview and a confirm token; confirming saves the draft and does not submit it.",
+		runExeDeleteImages)
+	addTool(reg, client, "update_exe_details",
+		"Change the category, contacts, privacy policy, declarations, hardware, discoverability or markets in the draft of an MSI or EXE app. Pricing and packages are never touched. Returns a preview and a confirm token; confirming saves the draft and does not submit it.",
+		runExeUpdateDetails)
+	addTool(reg, client, "submit_exe",
+		"Send the whole draft of an MSI or EXE app to certification, including changes made in Partner Center. Returns a preview of the draft and a confirm token, and takes two confirmations.",
+		runExeSubmit)
 	return nil
 }

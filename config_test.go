@@ -31,7 +31,8 @@ func clearPlayEnv(t *testing.T) {
 		"PLAY_CLIENT_SECRET", "PLAY_PACKAGE_NAME", "PLAY_DEVELOPER_ID",
 		"PLAY_REPORTS_BUCKET", "PLAY_API_BASE_URL", "PLAY_REPORTING_BASE_URL",
 		"PLAY_STORAGE_BASE_URL",
-		microsoftTenantEnv, microsoftClientEnv, microsoftSecretEnv, "MICROSOFT_API_BASE_URL",
+		microsoftTenantEnv, microsoftClientEnv, microsoftSecretEnv, microsoftSellerEnv,
+		"MICROSOFT_API_BASE_URL", "MICROSOFT_EXE_API_BASE_URL",
 		"GOOGLE_APPLICATION_CREDENTIALS",
 	} {
 		t.Setenv(key, "")

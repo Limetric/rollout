@@ -21,7 +21,7 @@ JSON input schema from the `Args` struct by reflection.
 Every app store lives in its own namespace: `rollout <platform> <command>` on
 the CLI, `<platform>_<tool>` over MCP. **Google Play is the complete platform
 today**; the Microsoft Store (`microsoft`) covers the listings, media and properties
-of packaged apps.
+of packaged apps and of MSI and EXE apps, which have an API of their own.
 App Store Connect is the obvious next one, and the registry exists so it is a
 `platform_*.go` away. Shared infrastructure — `login`, `doctor`, `config`,
 `confirm`, `audit`, `mcp`, `version` — is unnamespaced but platform-aware
@@ -116,15 +116,21 @@ Microsoft Store provider:
   validation, and the summary `doctor` and `config show` share.
 - `auth_microsoft.go` — the saved client secret, and access tokens through the
   Entra client-credentials grant.
-- `client_microsoft.go` — Microsoft Store submission API **REST** client.
+- `client_microsoft.go` — **REST** client for the submission API of packaged
+  apps, and the request path both Microsoft APIs share.
 - `submission_microsoft.go` — a submission as raw JSON, so unknown fields
   survive an update; comparing two of them; status and publication effects.
-- `edits_microsoft.go` — the staged edits. Preview and apply run the same
-  `microsoftEdits.apply`, one on a local copy and one on the new submission.
+- `edits_microsoft.go` — the staged edits, and `microsoftSchema`: the fields and
+  image types that packaged and MSI/EXE apps each have. Preview and apply run the same
+  `microsoftEdits.apply`, one on a local copy and one on the real content.
 - `media_microsoft.go` — image rules, the upload ZIP, and the signed storage
   address, which must never reach an error or the audit log.
 - `write_microsoft.go` — `create → edit → upload → read back → commit`, deleting
   its own draft on failure and reconciling a commit whose answer was lost.
+- `exe_microsoft.go` — the API for MSI and EXE apps. It reads their draft into
+  the shape of a packaged submission, so both use the same edits.
+- `exe_write_microsoft.go` — saves edits step by step, each with its undo, and
+  submits the draft as a separate operation.
 - `login_microsoft.go` / `doctor_microsoft.go` — `rollout login microsoft` and
   the live checks.
 - `tool_microsoft_*.go` — one file per tool, as for Play.
