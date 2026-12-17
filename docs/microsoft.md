@@ -25,7 +25,9 @@ documents for the Store submission API. There is no browser sign-in.
 2. In Partner Center, open **Account settings** and associate that directory with
    your account.
 3. On the **Users** page, add a **Microsoft Entra application** and give it the
-   **Manager** role.
+   **Manager** role. If you create a new one, Partner Center also asks for a
+   **Reply URL**. `rollout` never uses it, so any address that is unique in your
+   directory will do, such as `https://localhost/rollout`.
 4. Open the application there. Copy its **Tenant ID** and **Client ID**, then
    choose **Add new key** and copy the key. Partner Center shows the key once.
 
