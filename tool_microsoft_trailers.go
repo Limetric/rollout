@@ -236,7 +236,7 @@ func runMicrosoftDeleteTrailers(ctx context.Context, c *MicrosoftClient, args Mi
 	items = slices.DeleteFunc(items, func(item microsoftTrailerItem) bool {
 		return slices.Contains(args.Positions, item.Keep)
 	})
-	return c.previewMicrosoftWrite(tool, appID, "Remove trailers", base, microsoftEdits{SetTrailers: true, Trailers: items}, nil, true)
+	return c.previewMicrosoftWrite(tool, appID, "Remove trailers", base, microsoftEdits{SetTrailers: true, Trailers: items}, nil, len(args.Positions) == 1)
 }
 
 // --- CLI front-end ---

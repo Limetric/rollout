@@ -70,6 +70,9 @@ func (c *MicrosoftClient) previewMicrosoftWrite(tool, appID, heading string, bas
 		Summary: summary.String(), Dispatch: dispatchMicrosoftSubmission, Payload: payload,
 		ApplyNote:    "Confirming creates a new submission from the published one, makes these changes, and sends it to certification. Everything else stays as published.",
 		ScopedDelete: scopedDelete,
+		// Emptying a whole set takes two confirmations whichever command does
+		// it: the Store may hold the only copy.
+		RequiresDouble: edits.emptiesMedia(base.sub),
 	})
 	if err != nil {
 		return WriteResult{}, err

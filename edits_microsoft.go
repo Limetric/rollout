@@ -232,6 +232,23 @@ func (e *microsoftEdits) applyTrailers(sub microsoftSubmission) error {
 	return nil
 }
 
+// emptiesMedia reports whether the edits leave nothing of an image type or of
+// the trailers where there was something.
+func (e *microsoftEdits) emptiesMedia(before microsoftSubmission) bool {
+	if e.SetTrailers && len(e.Trailers) == 0 && len(jsonList(before["trailers"])) > 0 {
+		return true
+	}
+	for locale, edit := range e.Listings {
+		images := jsonList(before.baseListing(locale)["images"])
+		for kind, items := range edit.Images {
+			if len(items) == 0 && len(imagesOfType(images, kind)) > 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // --- listing fields ---
 
 // microsoftListingField describes one editable text field of a listing.

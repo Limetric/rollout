@@ -286,6 +286,16 @@ func (f *submissionFake) confirm(token string) (ConfirmResult, error) {
 	return runConfirm(f.t.Context(), f.client, token)
 }
 
+// mustConfirmTwice is mustConfirm for a write that asks again.
+func (f *submissionFake) mustConfirmTwice(token string) {
+	f.t.Helper()
+	first, err := f.confirm(token)
+	if err != nil || first.Applied || first.ConfirmToken == "" || len(f.calls) != 0 {
+		f.t.Fatalf("first confirm = %+v, %v after %v; want a second token and no write", first, err, f.calls)
+	}
+	f.mustConfirm(first.ConfirmToken)
+}
+
 func (f *submissionFake) mustConfirm(token string) ConfirmResult {
 	f.t.Helper()
 	res, err := f.confirm(token)
@@ -839,6 +849,65 @@ func TestMicrosoftImageRules(t *testing.T) {
 	}
 }
 
+// TestMicrosoftBulkRemovalTakesTwoConfirmations covers more than one image at
+// once, and every command that can empty a type.
+func TestMicrosoftBulkRemovalTakesTwoConfirmations(t *testing.T) {
+	for name, stage := range map[string]func(f *submissionFake) WriteResult{
+		"two of three": func(f *submissionFake) WriteResult {
+			base := f.published.baseListing("en-us")
+			base["images"] = append(jsonList(base["images"]), map[string]any{"fileName": "third.png", "imageType": "Screenshot"})
+			return preview(f, runMicrosoftDeleteImages, MicrosoftDeleteImagesArgs{AppID: testAppID, Locale: "en-us", Type: "Screenshot", Positions: []int{1, 2}})
+		},
+		"the only logo": func(f *submissionFake) WriteResult {
+			return preview(f, runMicrosoftDeleteImages, MicrosoftDeleteImagesArgs{AppID: testAppID, Locale: "en-us", Type: "StoreLogoSquare", Positions: []int{1}})
+		},
+		"sync without a logo": func(f *submissionFake) WriteResult {
+			dir := t.TempDir()
+			writePNG(t, filepath.Join(dir, "en-us/images/Screenshot/1.png"), 1920, 1080, "x")
+			return preview(f, runMicrosoftSyncListing, MicrosoftSyncListingArgs{AppID: testAppID, Dir: dir, Images: true, DeleteMissing: true})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newSubmissionFake(t)
+			f.mustConfirmTwice(stage(f).ConfirmToken)
+		})
+	}
+}
+
+// TestMicrosoftRefusesPricesTheAPICannotKeep is the pricing Partner Center uses
+// for new prices. It applies to every write, and again when confirming.
+func TestMicrosoftRefusesPricesTheAPICannotKeep(t *testing.T) {
+	for _, price := range []any{"Base", "", nil} {
+		f := newSubmissionFake(t)
+		res := preview(f, runMicrosoftUpdateListing, releaseNotesEdit)
+		jsonObject(f.published["pricing"])["priceId"] = price
+		if _, err := runMicrosoftUpdateListing(t.Context(), f.client, releaseNotesEdit); err == nil || !strings.Contains(err.Error(), "make this change in Partner Center") {
+			t.Errorf("%v: preview = %v", price, err)
+		}
+		if _, err := f.confirm(res.ConfirmToken); err == nil || !strings.Contains(err.Error(), "make this change in Partner Center") || len(f.calls) != 0 {
+			t.Errorf("%v: confirm = %v after %v", price, err, f.calls)
+		}
+	}
+}
+
+// TestMicrosoftMarketsWithoutABasePrice is an app sold only where it has a
+// price of its own, so a market nobody mentioned is not for sale.
+func TestMicrosoftMarketsWithoutABasePrice(t *testing.T) {
+	f := newSubmissionFake(t)
+	jsonObject(f.published["pricing"])["priceId"] = microsoftNotAvailable
+	for _, market := range []string{"DE", "CN"} {
+		if _, err := runMicrosoftUpdateDetails(t.Context(), f.client, MicrosoftUpdateDetailsArgs{AppID: testAppID, IncludeMarkets: []string{market}}); err == nil || !strings.Contains(err.Error(), "no base price to sell at in "+market) {
+			t.Errorf("including %s = %v", market, err)
+		}
+	}
+	for _, args := range []MicrosoftUpdateDetailsArgs{{IncludeMarkets: []string{"US"}}, {ExcludeMarkets: []string{"DE"}}} {
+		args.AppID = testAppID
+		if res, err := runMicrosoftUpdateDetails(t.Context(), f.client, args); err != nil || res.ConfirmToken != "" {
+			t.Errorf("%+v = %+v, %v", args, res, err)
+		}
+	}
+}
+
 // TestMicrosoftRecognizesItsOwnUploads starts from an app whose second
 // screenshot came from an earlier upload.
 func TestMicrosoftRecognizesItsOwnUploads(t *testing.T) {
@@ -965,7 +1034,7 @@ func TestMicrosoftTrailers(t *testing.T) {
 		if !strings.Contains(res.Preview, "REMOVE intro.mp4") {
 			t.Errorf("preview:\n%s", res.Preview)
 		}
-		f.mustConfirm(res.ConfirmToken)
+		f.mustConfirmTwice(res.ConfirmToken) // it is the only trailer
 		if len(jsonList(f.draft["trailers"])) != 0 {
 			t.Error("the trailer is still there")
 		}

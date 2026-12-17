@@ -284,9 +284,9 @@ func runMicrosoftDeleteImages(ctx context.Context, c *MicrosoftClient, args Micr
 	if isScreenshotType(set.rule.kind) && len(items) == 0 && !hasOtherScreenshots(set) {
 		return WriteResult{}, fmt.Errorf("that would leave the %s listing without screenshots, and the Store requires one — upload a replacement with --replace instead", set.locale)
 	}
-	// Each image is named by position, so this takes the one confirmation that
-	// deleting a named item takes everywhere.
-	return set.preview(c, tool, "Remove "+set.locale+" "+set.rule.kind+" images", items, true)
+	// One named image takes the one confirmation that deleting a named item
+	// takes everywhere.
+	return set.preview(c, tool, "Remove "+set.locale+" "+set.rule.kind+" images", items, len(args.Positions) == 1)
 }
 
 func isScreenshotType(kind string) bool { return strings.HasSuffix(kind, "Screenshot") }

@@ -187,6 +187,9 @@ directory, an empty value or an empty file does the same.
 `--include-market BR` sells there again at the base price. A market that has its
 own price is refused, because excluding it would erase that price.
 
+**Removing media.** Removing one image or trailer takes one confirmation.
+Removing several, or the last of its kind, takes two.
+
 `blocked_operations` in `[play.safety]` (or `PLAY_BLOCKED_OPS`) matches tool names
 without their platform, so blocking `update_listing` blocks it for both stores.
 
@@ -275,6 +278,11 @@ Microsoft has given the permission, and `rollout` says so when one has not.
   Properties.
 - **The first submission** of an app, including the age ratings questionnaire,
   and **reserving a new name**. A title has to be one that is already reserved.
+- **Anything about an app priced with Partner Center's current pricing.** The
+  API reports such a price as `Base`, [refuses it in an
+  update](https://github.com/microsoft/msstore-cli/issues/195), and makes the app
+  free when it is left out. `rollout` refuses to change these apps at all. Free
+  apps and apps with an older price tier work.
 - **Deleting a listing locale** and the older per-platform listing overrides.
   Both are kept as they are.
 - **Apps with mandatory updates or Store-managed consumables.** The API refuses

@@ -462,6 +462,13 @@ func (c *MicrosoftClient) writableBase(ctx context.Context, appID string) (*micr
 	if len(sub.locales()) == 0 {
 		return nil, fmt.Errorf("published submission %s came back without listings — refusing to build an update on it", app.LastPublished.id())
 	}
+	// An update has to send the price along. The API reports the current kind of
+	// Partner Center pricing as "Base", refuses that value in an update, and
+	// makes the app free when it is missing, so there is no safe way through:
+	// https://github.com/microsoft/msstore-cli/issues/195
+	if price := jsonText(jsonObject(sub["pricing"])["priceId"]); price == "" || price == "Base" {
+		return nil, errors.New("the app's price was set with Partner Center's current pricing, which the API can neither read nor keep — any update through it would be refused or change the price, so make this change in Partner Center")
+	}
 	rollout := jsonObject(jsonObject(sub["packageDeliveryOptions"])["packageRollout"])
 	if rollout["packageRolloutStatus"] == "PackageRolloutInProgress" {
 		return nil, errors.New("a gradual package rollout is in progress — finalize or halt it in Partner Center before updating the app")

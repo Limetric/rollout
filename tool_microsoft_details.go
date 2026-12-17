@@ -224,22 +224,24 @@ func marketEdits(sub microsoftSubmission, exclude, include []string) (off, on []
 	if include, err = clean(include); err != nil {
 		return nil, nil, err
 	}
+	// Without a base price, only markets with their own one sell the app.
+	noBase := jsonObject(sub["pricing"])["priceId"] == microsoftNotAvailable
 	for _, code := range exclude {
 		switch {
 		case slices.Contains(include, code):
 			return nil, nil, fmt.Errorf("market %s is both excluded and included", code)
 		case slices.Contains(ownPrice, code):
 			return nil, nil, fmt.Errorf("market %s has its own price, which excluding it would erase — change that market in Partner Center", code)
-		case !slices.Contains(excluded, code):
+		case !slices.Contains(excluded, code) && !noBase:
 			off = append(off, code)
 		}
 	}
 	for _, code := range include {
-		if slices.Contains(excluded, code) {
+		if slices.Contains(excluded, code) || noBase && !slices.Contains(ownPrice, code) {
 			on = append(on, code)
 		}
 	}
-	if len(on) > 0 && jsonObject(sub["pricing"])["priceId"] == microsoftNotAvailable {
+	if len(on) > 0 && noBase {
 		return nil, nil, fmt.Errorf("the app has no base price to sell at in %s — set one in Partner Center", strings.Join(on, ", "))
 	}
 	return off, on, nil

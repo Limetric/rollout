@@ -471,6 +471,8 @@ rollout microsoft submission status --app 9NBLGGH4R315
   status` first. Do not repeat the command.
 - Reads show the published version. A submission in progress appears as
   `pending_submission`.
+- A refusal about the app's price means the API cannot keep it. Do not look for
+  a way around it: send the user to Partner Center.
 - Leaving a field out keeps it. Empty one with `--clear <field>`.
 
 MSI and EXE apps may be absent from the app list. If the sign-in is missing, ask the
