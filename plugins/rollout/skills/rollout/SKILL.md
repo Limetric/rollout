@@ -1,6 +1,6 @@
 ---
 name: rollout
-description: Use when working with Google Play — checking what version is live, staging or growing a rollout, promoting a build between tracks, halting a bad release, editing store listings, managing in-app products and subscriptions, replying to reviews, reading crash/ANR vitals, or pulling install, rating, and revenue numbers from the CSV report exports. Drives the `rollout` CLI. Triggers include "google play", "play console", "staged rollout", "release notes", "store listing", "app bundle", "crash rate", "ANR", "promote to production", "in-app product", "subscription", "base plan", "offer", "how many installs", "download numbers", "app revenue", "average rating".
+description: Use when working with Google Play — checking what version is live, staging or growing a rollout, promoting a build between tracks, halting a bad release, editing store listings, managing in-app products and subscriptions, replying to reviews, reading crash/ANR vitals, or pulling install, rating, and revenue numbers from the CSV report exports. Drives the `rollout` CLI. Triggers include "google play", "play console", "staged rollout", "release notes", "store listing", "app bundle", "crash rate", "ANR", "promote to production", "in-app product", "subscription", "base plan", "offer", "how many installs", "download numbers", "app revenue", "average rating". Also lists the apps in a Microsoft Store (Partner Center) account and checks that sign-in.
 ---
 
 # rollout — Google Play via the `rollout` CLI
@@ -445,6 +445,21 @@ track, but the Publisher API cannot withdraw the link afterwards.
 current declaration, so it cannot be shown, diffed, or restored. Do not run it
 unless the user has the CSV they mean to publish.
 
+## Microsoft Store
+
+`rollout microsoft …` talks to Partner Center. Today it only lists the account's
+apps and their Store IDs. Listings, releases and prices are not supported yet,
+so point the user to Partner Center for those.
+
+```bash
+rollout doctor microsoft               # is the sign-in working?
+rollout microsoft apps --format table
+```
+
+MSI and EXE apps may be absent from the list. If the sign-in is missing, ask the
+user to run `rollout login microsoft` themselves. Never ask for the client
+secret in the conversation.
+
 ## Command reference
 
 Every command below is `rollout play <command>`; the shared ones (`confirm`,
@@ -457,6 +472,8 @@ Every command below is `rollout play <command>`; the shared ones (`confirm`,
 `subscription get`, `reviews`, `review get`,
 `vitals`, `vitals summary`, `errors`, `error reports`, `anomalies`,
 `reports list`, `reports get`, `reports installs`, `reports ratings`.
+
+**Microsoft Store reads**, run as `rollout <command>`: `microsoft apps`.
 
 **Writes** (preview then confirm): `upload`, `release create`, `release update`,
 `release halt`, `release resume`, `release complete`, `promote`, `testers set`,
@@ -482,7 +499,8 @@ Every command below is `rollout play <command>`; the shared ones (`confirm`,
 `user revoke`, `user remove`.
 
 Run `rollout play <command> --help` for the flags. Full documentation is in the
-repository's `docs/play.md`, with the CSV exports in `docs/reports.md`.
+repository's `docs/play.md`, with the CSV exports in `docs/reports.md`
+and the Microsoft Store in `docs/microsoft.md`.
 
 ## Guard rails
 

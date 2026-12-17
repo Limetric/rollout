@@ -1,6 +1,7 @@
 # AGENTS.md
 
-Google Play Console MCP server + CLI, in Go. Single binary named `rollout`, all
+App store release MCP server + CLI, in Go, for Google Play and the Microsoft
+Store. Single binary named `rollout`, all
 source in `package main` at the repo root (module `github.com/Limetric/rollout`).
 The binary exposes two front-ends over one shared set of tool handlers:
 
@@ -18,9 +19,10 @@ JSON input schema from the `Args` struct by reflection.
 ## Platforms
 
 Every app store lives in its own namespace: `rollout <platform> <command>` on
-the CLI, `<platform>_<tool>` over MCP. **Google Play is the platform implemented
-today**; App Store Connect is the obvious second, and the registry exists so it
-is a `platform_*.go` away. Shared infrastructure — `login`, `doctor`, `config`,
+the CLI, `<platform>_<tool>` over MCP. **Google Play is the complete platform
+today**; the Microsoft Store (`microsoft`) has sign-in, doctor and an app list.
+App Store Connect is the obvious next one, and the registry exists so it is a
+`platform_*.go` away. Shared infrastructure — `login`, `doctor`, `config`,
 `confirm`, `audit`, `mcp`, `version` — is unnamespaced but platform-aware
 (`rollout login play`, `rollout doctor play`, `rollout config play set-package`).
 
@@ -105,6 +107,19 @@ Google Play provider:
 - `tool_*.go` — one file per tool (`Args` + handler + CLI subcommand). Test lives
   next to it.
 
+Microsoft Store provider:
+
+- `platform_microsoft.go` / `mcp_microsoft.go` — the registered `Platform` value
+  and its MCP tool registration.
+- `config_microsoft.go` — the `[microsoft]` TOML table + `MICROSOFT_*` env,
+  validation, and the summary `doctor` and `config show` share.
+- `auth_microsoft.go` — the saved client secret, and access tokens through the
+  Entra client-credentials grant.
+- `client_microsoft.go` — Microsoft Store submission API **REST** client.
+- `login_microsoft.go` / `doctor_microsoft.go` — `rollout login microsoft` and
+  the live checks.
+- `tool_microsoft_*.go` — one file per tool, as for Play.
+
 ## Conventions (match these)
 
 - All code is `package main` at the repo root. No `cmd/` or `internal/`.
@@ -128,7 +143,9 @@ Google Play provider:
   and mutates one release; writing the whole `releases[]` array drops in-progress
   rollouts.
 - Refresh tokens live in the token store (`token_store.go`), never in config
-  TOML or an env var.
+  TOML or an env var. Microsoft's client secret comes from the environment or
+  the same store, and one in the TOML file is refused. Never print any part of
+  it.
 - A confirmed write is applied through the platform's `mutationApplier`, and the
   staged record names the platform — that is how `rollout confirm <token>` routes
   a token back to the API that staged it. New platform ⇒ set `Platform.NewApplier`.
@@ -164,7 +181,8 @@ Google Play provider:
 ## Key references
 
 - User-facing docs: `README.md` (shared concepts), `docs/play.md` (setup, login,
-  tool coverage, troubleshooting), `docs/reporting.md` (vitals metric sets and
+  tool coverage, troubleshooting), `docs/microsoft.md` (the same for the
+  Microsoft Store), `docs/reporting.md` (vitals metric sets and
   thresholds), `docs/reports.md` (the CSV report exports), `docs/name-map.md`
   (CLI ↔ MCP name map). `docs_test.go` fails the build when a tool is served but
   undocumented, or documented but not served.
@@ -174,4 +192,5 @@ Google Play provider:
   same skill. It has to list every command, and a test checks that.
 - Android Publisher API v3: <https://developers.google.com/android-publisher/api-ref/rest>
 - Play Developer Reporting API v1beta1: <https://developers.google.com/play/developer/reporting>
+- Microsoft Store submission API: <https://learn.microsoft.com/en-us/windows/uwp/monetize/create-and-manage-submissions-using-windows-store-services>
 - MCP Go SDK: <https://github.com/modelcontextprotocol/go-sdk>

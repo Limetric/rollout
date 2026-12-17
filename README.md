@@ -38,10 +38,11 @@ You (or the agent) apply it on purpose, or it expires.
 | Platform | Setup guide | Surface |
 | --- | --- | --- |
 | Google Play | [`docs/play.md`](docs/play.md) | 83 tools — tracks, releases, listings, in-app products and subscriptions, reviews, Android vitals, and the CSV report exports |
+| Microsoft Store | [`docs/microsoft.md`](docs/microsoft.md) | Early: sign-in, setup checks and the app list. Listings, releases and pricing are not supported yet |
 
-The platform registry exists so a second store (App Store Connect is the
-obvious one) is a new file rather than an edit to the shared auth, config, and
-safety plumbing.
+Each store is set up on its own and you only need the ones you use. Another
+store (App Store Connect is the obvious next one) is a set of new files rather
+than an edit to the shared auth, config, and safety plumbing.
 
 ## Install
 
@@ -107,7 +108,8 @@ binary and pass credentials through the environment, no config file needed:
 
 A platform whose credentials don't resolve is skipped with a note on stderr
 rather than taking the whole server down, so an unconfigured second store
-never blocks the first.
+never blocks the first. Microsoft Store tools use the `microsoft_` prefix and
+[`MICROSOFT_*` variables](docs/microsoft.md#manual-setup-ci).
 
 ### As a Claude Code plugin
 
@@ -224,6 +226,9 @@ A service-account JSON key skips the token store entirely and wins when both
 credential modes are configured — it's what CI and Google's own docs
 recommend for the Publisher API.
 
+`rollout login microsoft` keeps the application's client secret in the same
+store. CI passes it as `MICROSOFT_CLIENT_SECRET` instead.
+
 ### Defaults and output
 
 ```bash
@@ -241,6 +246,7 @@ audit` stay byte-identical either way. Override with `--color always|never|auto`
 ## Documentation
 
 - [`docs/play.md`](docs/play.md) — setup, tool coverage, release semantics, troubleshooting
+- [`docs/microsoft.md`](docs/microsoft.md) — Microsoft Store setup, tool coverage, troubleshooting
 - [`docs/reporting.md`](docs/reporting.md) — vitals metric sets, dimensions, thresholds
 - [`docs/reports.md`](docs/reports.md) — the CSV report exports: installs, ratings, financials
 - [`docs/name-map.md`](docs/name-map.md) — CLI ↔ MCP name map

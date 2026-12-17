@@ -40,6 +40,11 @@ func runPlayRead[A, R any](cmd *cobra.Command, args A, format string, handler fu
 	if err != nil {
 		return err
 	}
+	return printReadResult(cmd, format, res)
+}
+
+// printReadResult renders a read result for any platform's CLI.
+func printReadResult(cmd *cobra.Command, format string, res any) error {
 	if err := printResult(cmd.OutOrStdout(), format, res); err != nil {
 		return err
 	}
@@ -47,7 +52,7 @@ func runPlayRead[A, R any](cmd *cobra.Command, args A, format string, handler fu
 	// partial result means dropping the fact that it is partial. Say it on
 	// stderr, where it cannot corrupt a CSV being redirected into a file.
 	if f := strings.ToLower(strings.TrimSpace(format)); f == "table" || f == "csv" {
-		if note, ok := any(res).(completenessNote); ok {
+		if note, ok := res.(completenessNote); ok {
 			if text := note.completeness(); text != "" {
 				errOut := cmd.ErrOrStderr()
 				fmt.Fprintf(errOut, "%s\n", newStyles(errOut).warning(text))
