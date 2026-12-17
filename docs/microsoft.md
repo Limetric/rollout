@@ -187,8 +187,9 @@ directory, an empty value or an empty file does the same.
 `--include-market BR` sells there again at the base price. A market that has its
 own price is refused, because excluding it would erase that price.
 
-**Removing media.** Removing one image or trailer takes one confirmation.
-Removing several, or the last of its kind, takes two.
+**Removing media.** Removing or replacing one image or trailer takes one
+confirmation. Any command that takes away two or more published ones, or the last
+of its kind, takes two.
 
 `blocked_operations` in `[play.safety]` (or `PLAY_BLOCKED_OPS`) matches tool names
 without their platform, so blocking `update_listing` blocks it for both stores.

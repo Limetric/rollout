@@ -756,7 +756,7 @@ func TestMicrosoftUploadImages(t *testing.T) {
 	}
 	// Confirming works from another directory.
 	t.Chdir(t.TempDir())
-	f.mustConfirm(res.ConfirmToken)
+	f.mustConfirmTwice(res.ConfirmToken)
 
 	images := imagesOfType(jsonList(f.draft.baseListing("en-us")["images"]), "Screenshot")
 	if len(images) != 2 || images[1].Caption != "First" {
@@ -865,6 +865,27 @@ func TestMicrosoftBulkRemovalTakesTwoConfirmations(t *testing.T) {
 			dir := t.TempDir()
 			writePNG(t, filepath.Join(dir, "en-us/images/Screenshot/1.png"), 1920, 1080, "x")
 			return preview(f, runMicrosoftSyncListing, MicrosoftSyncListingArgs{AppID: testAppID, Dir: dir, Images: true, DeleteMissing: true})
+		},
+		"sync that keeps one of three": func(f *submissionFake) WriteResult {
+			dir := t.TempDir()
+			path := writePNG(t, filepath.Join(dir, "en-us/images/Screenshot/1.png"), 1920, 1080, "kept")
+			writePNG(t, filepath.Join(dir, "en-us/images/StoreLogoSquare.png"), 1080, 1080, "logo")
+			rule, _ := microsoftImageRuleFor("Screenshot")
+			file, err := stageMicrosoftImage(path, "en-us", rule)
+			if err != nil {
+				t.Fatal(err)
+			}
+			base := f.published.baseListing("en-us")
+			base["images"] = append(jsonList(base["images"]), map[string]any{"fileName": file.Name, "imageType": "Screenshot"})
+			return preview(f, runMicrosoftSyncListing, MicrosoftSyncListingArgs{AppID: testAppID, Dir: dir, Images: true, DeleteMissing: true})
+		},
+		"one in each of two locales": func(f *submissionFake) WriteResult {
+			dir := t.TempDir()
+			writePNG(t, filepath.Join(dir, "en-us/images/StoreLogoSquare.png"), 1080, 1080, "logo")
+			writePNG(t, filepath.Join(dir, "de-de/images/StoreLogoSquare.png"), 1080, 1080, "logo")
+			base := f.published.baseListing("de-de")
+			base["images"] = append(jsonList(base["images"]), map[string]any{"fileName": "logo-de.png", "imageType": "StoreLogoSquare"})
+			return preview(f, runMicrosoftSyncListing, MicrosoftSyncListingArgs{AppID: testAppID, Dir: dir, Images: true})
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

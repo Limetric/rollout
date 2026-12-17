@@ -232,21 +232,37 @@ func (e *microsoftEdits) applyTrailers(sub microsoftSubmission) error {
 	return nil
 }
 
-// emptiesMedia reports whether the edits leave nothing of an image type or of
-// the trailers where there was something.
-func (e *microsoftEdits) emptiesMedia(before microsoftSubmission) bool {
-	if e.SetTrailers && len(e.Trailers) == 0 && len(jsonList(before["trailers"])) > 0 {
-		return true
+// dropsMedia reports whether the edits take away more published media than one
+// item: two or more images or trailers anywhere in the app, or the last of a
+// kind. A replaced item counts, because its original is gone just the same.
+func (e *microsoftEdits) dropsMedia(before microsoftSubmission) bool {
+	dropped, emptied := 0, false
+	count := func(had, kept, left int) {
+		dropped += had - kept
+		emptied = emptied || had > 0 && left == 0
+	}
+	if e.SetTrailers {
+		kept := 0
+		for _, item := range e.Trailers {
+			if item.Video == nil {
+				kept++
+			}
+		}
+		count(len(jsonList(before["trailers"])), kept, len(e.Trailers))
 	}
 	for locale, edit := range e.Listings {
 		images := jsonList(before.baseListing(locale)["images"])
 		for kind, items := range edit.Images {
-			if len(items) == 0 && len(imagesOfType(images, kind)) > 0 {
-				return true
+			kept := 0
+			for _, item := range items {
+				if item.File == nil {
+					kept++
+				}
 			}
+			count(len(imagesOfType(images, kind)), kept, len(items))
 		}
 	}
-	return false
+	return dropped > 1 || emptied
 }
 
 // --- listing fields ---
