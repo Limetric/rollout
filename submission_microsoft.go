@@ -438,23 +438,32 @@ func (c *MicrosoftClient) readPublished(ctx context.Context, appID string, fligh
 	if err != nil {
 		return MicrosoftAppState{}, nil, err
 	}
-	state := MicrosoftAppState{AppID: scope.AppID, Name: product.app.PrimaryName, MicrosoftFlightRef: product.flightRef(), PublishedSubmissionID: product.publishedID()}
+	state := MicrosoftAppState{AppID: scope.AppID, Name: product.app.PrimaryName, MicrosoftFlightRef: product.flightRef()}
+	sub, err := c.readPublishedOf(ctx, product, &state)
+	return state, sub, err
+}
+
+// readPublishedOf is readPublished for a product that was loaded before. It
+// completes the state.
+func (c *MicrosoftClient) readPublishedOf(ctx context.Context, product microsoftProduct, state *MicrosoftAppState) (microsoftSubmission, error) {
+	scope := product.microsoftScope
+	state.PublishedSubmissionID = product.publishedID()
 	if id := product.pendingID(); id != "" {
 		status, err := c.submissionStatus(ctx, scope, id)
 		if err != nil {
-			return state, nil, fmt.Errorf("read the status of submission %s: %w", id, err)
+			return nil, fmt.Errorf("read the status of submission %s: %w", id, err)
 		}
 		state.Pending = &MicrosoftPendingSubmission{SubmissionID: id, Status: status.Status, Stage: microsoftStage(status.Status)}
 	}
 	if state.PublishedSubmissionID == "" {
 		state.Message = "this " + scope.noun() + " has no published version yet"
-		return state, nil, nil
+		return nil, nil
 	}
 	sub, err := c.getSubmission(ctx, scope, state.PublishedSubmissionID)
 	if err != nil {
-		return state, nil, fmt.Errorf("read published submission %s: %w", state.PublishedSubmissionID, err)
+		return nil, fmt.Errorf("read published submission %s: %w", state.PublishedSubmissionID, err)
 	}
-	return state, sub, nil
+	return sub, nil
 }
 
 // microsoftBase is the published state a write starts from.

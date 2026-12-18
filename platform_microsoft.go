@@ -31,6 +31,8 @@ var microsoftPlatform = registerPlatform(&Platform{
 		microsoftPackagesCmd,
 		microsoftRolloutCmd,
 		microsoftFlightsCmd,
+		microsoftAddOnsCmd,
+		microsoftPricingCmd,
 		microsoftSubmissionCmd,
 		microsoftExeCmd,
 	},

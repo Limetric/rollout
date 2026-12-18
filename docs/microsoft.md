@@ -141,14 +141,17 @@ are missing, so a setup that only uses Google Play needs no changes.
 | `rollout microsoft flights` | `microsoft_flights` | package flights with their groups, rank and submissions |
 | `rollout microsoft flights create` | `microsoft_create_flight` | create a flight for groups of people |
 | `rollout microsoft flights delete` | `microsoft_delete_flight` | delete a flight |
+| `rollout microsoft addons` | `microsoft_addons` | add-ons with their Store IDs, app, type and submissions |
+| `rollout microsoft pricing` | `microsoft_pricing` | published price of an app or add-on, and the markets that differ |
+| `rollout microsoft pricing tiers` | `microsoft_price_tiers` | price tiers an app can have, with amounts by market |
 | `rollout microsoft submission status` | `microsoft_submission_status` | whether a submission is in certification, rejected or live, and why |
 
 These use the
 [submission API for packaged (MSIX) apps](https://learn.microsoft.com/en-us/windows/uwp/monetize/manage-app-submissions).
-Prices are not supported yet.
+Prices can be read but not changed yet. See [Prices and add-ons](#prices-and-add-ons).
 
-Every command takes `--app` with the Store ID that `rollout microsoft apps`
-shows. There is no default app.
+Every command about one app takes `--app` with the Store ID that `rollout
+microsoft apps` shows. There is no default app.
 
 MSI and EXE apps have a separate API and commands of their own:
 
@@ -423,6 +426,52 @@ lookup cannot publish a beta to every customer.
 To give a flight's packages to everybody, upload the same files without
 `--flight`.
 
+## Prices and add-ons
+
+```bash
+rollout microsoft addons --app 9NBLGGH4R315 --format table
+rollout microsoft pricing --app 9NBLGGH4R315
+rollout microsoft pricing --app 9NBLGGH4R315 --market US,DE,JP
+rollout microsoft pricing --addon 9NBLGGH4TNMP
+rollout microsoft pricing tiers --app 9NBLGGH4R315 --market US,DE --format table
+```
+
+The API describes a price as a base tier, such as `Tier1012`, plus the markets
+that differ from it. `pricing` lists the base price, those markets and the US;
+every other market follows the base price. `--market` picks the markets to show,
+and `--all-markets` shows all of them.
+
+Before an app's first release, `pricing tiers` takes the price table from its
+first submission, so start one in Partner Center to see the tiers.
+
+| Status | Meaning |
+| --- | --- |
+| `priced` | `Free` or a price tier |
+| `not_available` | not sold in that market |
+| `unverified` | the base price, but `rollout` could not check that the Store has this market |
+| `unknown` | the API does not say what the price is, or uses a name that `rollout` does not know |
+
+This is the published price. A submission in progress is mentioned and not mixed
+in. Reading never creates a draft.
+
+What the API leaves out:
+
+- **Prices set with Partner Center's current pricing.** Their base price comes
+  back as `Base`, which `pricing` reports as `unknown`.
+- **Free-form market prices, scheduled price changes and sales.** The API does
+  [not return them](https://github.com/microsoft/msstore-cli/issues/195), so
+  nothing here tells you that they exist. Check Partner Center before you rely
+  on a price.
+- **Amounts for add-ons.** Amounts come from
+  [Microsoft's price table](https://learn.microsoft.com/en-us/windows/uwp/monetize/get-price-tiers-for-an-app-submission),
+  which exists for apps only. The number in a tier's name is not an amount.
+- **Whether an add-on's market exists.** Without a price table, `pricing` cannot
+  check a code such as `UK` (the Store has `GB`), and reports `unverified`. The
+  same goes for an app when its price table cannot be read.
+- **Which add-ons are subscriptions.** The API documents the types `Durable` and
+  `Consumable` only. `may_be_subscription` is true for every add-on that is not
+  a `Consumable`.
+
 ## MSI and EXE apps
 
 Apps that install with an MSI or EXE file use the
@@ -583,7 +632,8 @@ them.
 | Packages | yes, uploaded from your computer | yes, hosted by you |
 | Gradual rollouts | yes | not offered by the Store |
 | Package flights | yes | not offered by the Store |
-| Prices | not yet | not yet |
+| Prices | read only | shown by `exe details` |
+| Add-ons | listed, with their prices | not in the API |
 
 ## What the API cannot change
 

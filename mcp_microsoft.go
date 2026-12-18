@@ -35,6 +35,15 @@ func registerMicrosoftTools(ctx context.Context, reg *toolRegistrar) error {
 	addTool(reg, client, "flights",
 		"List a packaged app's package flights, which give people in chosen groups other packages, with their flight_id, groups, rank and submissions.",
 		runMicrosoftFlights)
+	addTool(reg, client, "addons",
+		"List the add-ons of the account's apps, or of one packaged app, with the addon_id that identifies each one, its type and its submissions. The API names no type for subscriptions, so may_be_subscription marks every add-on that could be one.",
+		runMicrosoftAddOns)
+	addTool(reg, client, "pricing",
+		"Read the published price of a packaged app or an add-on: the base price tier and the markets that differ from it. Amounts come from Microsoft's price table, which exists for apps only. Never work out an amount from a tier's number.",
+		runMicrosoftPricing)
+	addTool(reg, client, "price_tiers",
+		"List the price tiers a packaged app can have, with the amount customers pay for each in the given markets.",
+		runMicrosoftPriceTiers)
 	addTool(reg, client, "submission_status",
 		"Show whether a submission is a draft, in certification, rejected, waiting for publication or live, with the errors and certification reports behind it.",
 		runMicrosoftSubmissionStatus)
