@@ -496,15 +496,17 @@ the published price or the price table changed since the preview.
 - **Whether an add-on's market exists.** Without a price table, `pricing` cannot
   check a code such as `UK` (the Store has `GB`), and reports `unverified`. The
   same goes for an app when its price table cannot be read.
-- **Which add-ons are subscriptions.** The API documents the types `Durable` and
-  `Consumable` only. `may_be_subscription` is true for every add-on that is not
-  a `Consumable`.
+- **Subscriptions.** The API supports the add-on types `Durable` and `Consumable`
+  only. It refuses to list the add-ons of an app that has a subscription, so
+  `addons` names that app and lists those of your other apps. Use Partner Center
+  for subscriptions and their prices.
 
 ### Checking subscription prices
 
-This is for developing `rollout`. Microsoft does not document whether the API can
-change the price of a subscription, and a lowered price can never be raised again.
-A check in the test suite finds out with a test subscription:
+This is for developing `rollout`. The API answers "API does not support
+in-app-product type: Subscription" when asked for a list that holds one. A check
+in the test suite finds out whether it also refuses to read or change a single
+subscription, whose price can never be raised again once it is lowered:
 
 ```bash
 MICROSOFT_PROBE_APP=9NBLGGH4R315 MICROSOFT_PROBE_SUBSCRIPTION=9NBLGGH4TNMP \

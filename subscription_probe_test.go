@@ -230,7 +230,7 @@ func (p *subscriptionProbe) run(ctx context.Context) error {
 	if !strings.EqualFold(addOn.appID(), p.AppID) {
 		return fmt.Errorf("add-on %s belongs to app %q, not to the one you named", p.AddOnID, addOn.appID())
 	}
-	if !addOn.mayBeSubscription() {
+	if addOn.Type == "Consumable" {
 		return fmt.Errorf("add-on %s is a %s, not a subscription", p.AddOnID, addOn.Type)
 	}
 	if id := addOn.Pending.id(); id != "" {

@@ -16,13 +16,10 @@ type MicrosoftAddOnsArgs struct {
 
 // MicrosoftAddOnInfo is one add-on.
 type MicrosoftAddOnInfo struct {
-	AddOnID   string `json:"addon_id"`
-	ProductID string `json:"product_id" jsonschema:"the name the developer gave it, which the app's code uses"`
-	AppID     string `json:"app_id,omitempty"`
-	Type      string `json:"type,omitempty" jsonschema:"the type as Partner Center names it"`
-	// MayBeSubscription is set unless the type rules it out: the API does not
-	// say how it reports a subscription.
-	MayBeSubscription     bool   `json:"may_be_subscription" jsonschema:"whether this can be a subscription; the API does not tell one from a one-time add-on"`
+	AddOnID               string `json:"addon_id"`
+	ProductID             string `json:"product_id" jsonschema:"the name the developer gave it, which the app's code uses"`
+	AppID                 string `json:"app_id,omitempty"`
+	Type                  string `json:"type,omitempty" jsonschema:"the type as Partner Center names it"`
 	PublishedSubmissionID string `json:"published_submission_id,omitempty"`
 	PendingSubmissionID   string `json:"pending_submission_id,omitempty"`
 }
@@ -35,7 +32,7 @@ type MicrosoftAddOnsResult struct {
 }
 
 func (r MicrosoftAddOnsResult) tableRows() ([]json.RawMessage, []string) {
-	return jsonRows(r.AddOns), []string{"addon_id", "product_id", "app_id", "type", "may_be_subscription", "published_submission_id", "pending_submission_id"}
+	return jsonRows(r.AddOns), []string{"addon_id", "product_id", "app_id", "type", "published_submission_id", "pending_submission_id"}
 }
 
 func (r MicrosoftAddOnsResult) completeness() string { return r.Message }
@@ -58,12 +55,15 @@ func runMicrosoftAddOns(ctx context.Context, c *MicrosoftClient, args MicrosoftA
 		if args.AppID != "" && !strings.EqualFold(addOn.appID(), args.AppID) {
 			return
 		}
-		out.AddOns = append(out.AddOns, MicrosoftAddOnInfo{
-			AddOnID: addOn.ID, ProductID: addOn.ProductID, AppID: addOn.appID(),
-			Type: addOn.Type, MayBeSubscription: addOn.mayBeSubscription(),
-			PublishedSubmissionID: addOn.LastPublished.id(), PendingSubmissionID: addOn.Pending.id(),
-		})
+		out.AddOns = append(out.AddOns, addOn.info())
 	})
+	if microsoftUnsupportedType(err) != "" {
+		out, err := c.addOnsByApp(ctx, args.AppID)
+		if err != nil {
+			return MicrosoftAddOnsResult{}, toolError(tool, err)
+		}
+		return out, nil
+	}
 	// As for apps, 404 is how the API says that there are none.
 	if err != nil && (!isMicrosoftNotFound(err) || read > 0) {
 		return MicrosoftAddOnsResult{}, toolError(tool, err)
@@ -79,6 +79,65 @@ func runMicrosoftAddOns(ctx context.Context, c *MicrosoftClient, args MicrosoftA
 	return out, nil
 }
 
+func (a microsoftAddOn) info() MicrosoftAddOnInfo {
+	return MicrosoftAddOnInfo{
+		AddOnID: a.ID, ProductID: a.ProductID, AppID: a.appID(),
+		Type:                  a.Type,
+		PublishedSubmissionID: a.LastPublished.id(), PendingSubmissionID: a.Pending.id(),
+	}
+}
+
+// addOnsByApp reads the add-ons of each app. A single add-on of a type that the
+// API does not manage, such as a subscription, makes it refuse the list of the
+// whole account and that of its app, but not those of other apps. The list of an
+// app holds IDs only.
+func (c *MicrosoftClient) addOnsByApp(ctx context.Context, appID string) (MicrosoftAddOnsResult, error) {
+	out := MicrosoftAddOnsResult{AddOns: []MicrosoftAddOnInfo{}}
+	var incomplete []string
+	apps := []string{appID}
+	if appID == "" {
+		apps = nil
+		truncated, err := eachMicrosoftPage(ctx, c, "applications", func(app microsoftApplication) { apps = append(apps, app.ID) })
+		if err != nil {
+			return out, err
+		}
+		if truncated {
+			incomplete = append(incomplete, fmt.Sprintf("only the first %d apps were read", len(apps)))
+		}
+	}
+	for _, app := range apps {
+		var ids []string
+		truncated, err := eachMicrosoftPage(ctx, c, "applications/"+app+"/listinappproducts", func(addOn struct {
+			ID string `json:"inAppProductId"`
+		}) {
+			ids = append(ids, addOn.ID)
+		})
+		if kind := microsoftUnsupportedType(err); kind != "" {
+			incomplete = append(incomplete, fmt.Sprintf("app %s has an add-on of the type %s, and Microsoft's API then refuses to list the app's add-ons — look them up in Partner Center", app, kind))
+		} else if err != nil && (!isMicrosoftNotFound(err) || len(ids) > 0) {
+			return out, fmt.Errorf("list the add-ons of app %s: %w", app, err)
+		}
+		if truncated {
+			incomplete = append(incomplete, fmt.Sprintf("only the first %d add-ons of app %s were read", len(ids), app))
+		}
+		for _, id := range ids {
+			addOn, err := c.getAddOn(ctx, id)
+			if err != nil {
+				return out, err
+			}
+			info := addOn.info()
+			info.AppID = app
+			out.AddOns = append(out.AddOns, info)
+		}
+	}
+	if len(out.AddOns) == 0 && len(incomplete) == 0 {
+		// The account has an add-on of an unsupported type, so this is one app's list.
+		incomplete = append(incomplete, "this app has no add-ons")
+	}
+	out.Message = strings.Join(incomplete, "; ")
+	return out, nil
+}
+
 // --- CLI front-end ---
 
 var (
@@ -91,8 +150,8 @@ var microsoftAddOnsCmd = &cobra.Command{
 	Short: "List the add-ons of the account's apps, or of one app",
 	Long: `List add-ons with their Store IDs.
 
-The API does not tell a subscription from a one-time add-on. The column
-may_be_subscription is true for every add-on that could be one.`,
+Microsoft's API does not support subscriptions, and refuses to list the add-ons
+of an app that has one. Such an app is named instead; use Partner Center for it.`,
 	Annotations: mcpTool("addons"),
 	Args:        cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
