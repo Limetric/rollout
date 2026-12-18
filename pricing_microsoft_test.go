@@ -131,6 +131,9 @@ func TestMicrosoftAppPricing(t *testing.T) {
 			if !strings.Contains(res.completeness(), tc.note) {
 				t.Errorf("notes = %q, want %q", res.completeness(), tc.note)
 			}
+			if strings.Contains(res.completeness(), "could not check") {
+				t.Errorf("the price table has these markets, but the notes say %q", res.completeness())
+			}
 			if len(f.calls) != 0 {
 				t.Errorf("reading wrote: %v", f.calls)
 			}
@@ -171,9 +174,14 @@ func TestMicrosoftPricingDraftsAndUnpublishedApps(t *testing.T) {
 	if err != nil || res.BasePriceID != "Tier2" || res.Pending == nil || !strings.Contains(res.completeness(), "submission 200") {
 		t.Errorf("with a draft: %+v, %v", res, err)
 	}
+	// The fake has no price table for the draft of a published app.
+	tiers, err := runMicrosoftPriceTiers(t.Context(), f.client, MicrosoftPriceTiersArgs{AppID: testAppID, Markets: []string{"US"}})
+	if err != nil || len(tiers.Tiers) != 3 {
+		t.Errorf("tiers with a draft: %+v, %v", tiers, err)
+	}
 	// A first submission has a price table before anything is published.
 	f.published = nil
-	tiers, err := runMicrosoftPriceTiers(t.Context(), f.client, MicrosoftPriceTiersArgs{AppID: testAppID, Markets: []string{"US"}})
+	tiers, err = runMicrosoftPriceTiers(t.Context(), f.client, MicrosoftPriceTiersArgs{AppID: testAppID, Markets: []string{"US"}})
 	if err != nil || tiers.Message != "" || len(tiers.Tiers) != 3 {
 		t.Errorf("tiers for a first submission: %+v, %v", tiers, err)
 	}
