@@ -201,6 +201,7 @@ developer account id (`--developer-id`, `PLAY_DEVELOPER_ID`, or
 | `rollout microsoft flights delete` | `microsoft_delete_flight` |
 | `rollout microsoft addons` | `microsoft_addons` |
 | `rollout microsoft pricing` | `microsoft_pricing` |
+| `rollout microsoft pricing set` | `microsoft_update_pricing` |
 | `rollout microsoft pricing tiers` | `microsoft_price_tiers` |
 | `rollout microsoft submission status` | `microsoft_submission_status` |
 | `rollout microsoft exe listing` | `microsoft_exe_listing` |

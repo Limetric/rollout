@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -120,8 +121,10 @@ func (c *MicrosoftClient) previewMicrosoftWrite(tool, heading string, base *micr
 		ScopedDelete: scopedDelete,
 		// Taking away a lot of media needs two confirmations whichever command
 		// does it: the Store may hold the only copy. So do packages that reach
-		// every customer at once, because nothing takes them back.
-		RequiresDouble:  edits.dropsMedia(base.sub) || edits.Packages.reachesEveryone() || edits.Packages.withdraws(base) > 1,
+		// every customer at once, because nothing takes them back, and an app that
+		// becomes free.
+		RequiresDouble: edits.dropsMedia(base.sub) || edits.Packages.reachesEveryone() || edits.Packages.withdraws(base) > 1 ||
+			edits.Prices.makesFree(),
 		RolloutFraction: edits.Packages.fraction(),
 	})
 	if err != nil {
@@ -154,8 +157,12 @@ func (c *MicrosoftClient) applyMutation(ctx context.Context, p *PendingMutation)
 
 func applyStaged[P any](ctx context.Context, p *PendingMutation, apply func(context.Context, P) (*applyOutcome, error)) (*applyOutcome, error) {
 	var payload P
-	if err := json.Unmarshal(p.Payload, &payload); err != nil {
-		return nil, fmt.Errorf("decode the staged write: %w", err)
+	d := json.NewDecoder(bytes.NewReader(p.Payload))
+	// A newer version may have staged a change that this one does not know.
+	// Leaving it out would send off something else than was previewed.
+	d.DisallowUnknownFields()
+	if err := d.Decode(&payload); err != nil {
+		return nil, fmt.Errorf("decode the staged write: %w — it may have been staged by another version of rollout; run the command again", err)
 	}
 	return apply(ctx, payload)
 }
@@ -179,6 +186,9 @@ func (c *MicrosoftClient) applySubmission(ctx context.Context, payload microsoft
 		return nil, fmt.Errorf("%w%s", err, microsoftStale)
 	}
 	if err := base.accepts(payload.Edits); err != nil {
+		return nil, err
+	}
+	if err := c.checkPrices(ctx, base, payload.Edits.Prices); err != nil {
 		return nil, err
 	}
 

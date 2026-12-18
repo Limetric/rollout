@@ -1453,3 +1453,21 @@ func TestMicrosoftWriteFromTheCLI(t *testing.T) {
 		t.Errorf("the submission differs in %v", diff)
 	}
 }
+
+// A version of rollout that does not know one of the staged changes must not
+// apply the others.
+func TestMicrosoftWriteFromANewerVersion(t *testing.T) {
+	f := newSubmissionFake(t)
+	for dispatch, payload := range map[string]string{
+		dispatchMicrosoftSubmission: `{"app_id":"` + testAppID + `","base_submission_id":"100","edits":{"discounts":{"base":"Free"}}}`,
+		dispatchExeSubmit:           `{"app_id":"` + testAppID + `","discounts":true}`,
+	} {
+		_, err := f.client.applyMutation(t.Context(), &PendingMutation{Dispatch: dispatch, Payload: json.RawMessage(payload)})
+		if err == nil || !strings.Contains(err.Error(), `"discounts"`) || !strings.Contains(err.Error(), "another version") {
+			t.Errorf("%s: error = %v", dispatch, err)
+		}
+	}
+	if len(f.calls) != 0 {
+		t.Errorf("calls = %v", f.calls)
+	}
+}

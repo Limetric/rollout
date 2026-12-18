@@ -449,8 +449,8 @@ unless the user has the CSV they mean to publish.
 
 `rollout microsoft …` talks to Partner Center. It edits the listings, images,
 trailers, properties and packages of packaged (MSIX) apps. MSI and EXE apps work
-differently; see below. It reads prices and add-ons but cannot change them yet,
-so point the user to Partner Center for that.
+differently; see below. It changes the price of packaged apps and reads that of
+add-ons. Point the user to Partner Center to change an add-on.
 
 ```bash
 rollout doctor microsoft               # is the sign-in working?
@@ -493,6 +493,11 @@ rollout microsoft rollout set --app 9NBLGGH4R315 --percentage 50   # once it is 
   have no amounts. Status `unknown` means the API cannot read the price, not that
   the app is free. Pass on the notes: free-form prices, scheduled changes and
   sales are never shown.
+- **`microsoft pricing set` changes what customers pay.** Look up the tier with
+  `pricing tiers`, and show the user the whole preview with its markets and
+  amounts. A new `--base` reaches every market without a price of its own. Ask the
+  user to check Partner Center for sales and scheduled price changes, which no
+  command shows.
 - `may_be_subscription` means just that. Ask the user, or have them look it up in
   Partner Center, before you call an add-on a subscription or a one-time purchase.
 - A refusal about the app's price means the API cannot keep it. Do not look for
@@ -556,7 +561,7 @@ Every command below is `rollout play <command>`; the shared ones (`confirm`,
 `microsoft listing sync`, `microsoft images upload`, `microsoft images reorder`,
 `microsoft images delete`, `microsoft trailers upload`,
 `microsoft trailers reorder`, `microsoft trailers delete`,
-`microsoft details set`, `microsoft packages upload`,
+`microsoft details set`, `microsoft pricing set`, `microsoft packages upload`,
 `microsoft packages delete`, `microsoft rollout set`,
 `microsoft rollout halt`, `microsoft rollout finalize`,
 `microsoft flights create`, `microsoft flights delete`,
