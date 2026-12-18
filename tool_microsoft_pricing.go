@@ -31,7 +31,7 @@ type MicrosoftPricingArgs struct {
 // MicrosoftMarketPrice is the price in one market.
 type MicrosoftMarketPrice struct {
 	Market string `json:"market"`
-	Status string `json:"status" jsonschema:"priced, not_available (not sold there), or unknown (the API does not say)"`
+	Status string `json:"status" jsonschema:"priced, not_available (not sold there), unverified (the base price, if the Store has this market at all), or unknown (the API does not say)"`
 	// PriceID is as Partner Center names it, including a name that rollout does
 	// not know.
 	PriceID   string   `json:"price_id,omitempty" jsonschema:"Free, or the price tier"`
@@ -126,19 +126,6 @@ func runMicrosoftPricing(ctx context.Context, c *MicrosoftClient, args Microsoft
 	}
 
 	currencies := table.currencies()
-	// A market that was asked for may not exist. Without a table, only one with a
-	// price of its own is known to.
-	var unchecked []string
-	if len(currencies) == 0 {
-		for _, market := range markets {
-			if _, inherited := prices.in(market); inherited {
-				unchecked = append(unchecked, market)
-			}
-		}
-	}
-	if len(unchecked) > 0 {
-		out.Notes = append(out.Notes, "could not check that the Store has these markets, which show the base price: "+strings.Join(unchecked, ", "))
-	}
 	if len(markets) == 0 {
 		markets = slices.AppendSeq([]string{microsoftReferenceMarket}, maps.Keys(prices.Markets))
 		if args.AllMarkets {
@@ -151,13 +138,23 @@ func runMicrosoftPricing(ctx context.Context, c *MicrosoftClient, args Microsoft
 	for _, tier := range table.Tiers {
 		amounts[tier.PriceID] = tier.Prices
 	}
+	var unverified []string
 	for _, market := range markets {
 		id, inherited := prices.in(market)
 		price := MicrosoftMarketPrice{Market: market, PriceID: id, Status: microsoftPriceStatus(id), Inherited: inherited}
 		if amount, ok := amounts[id][market]; ok && price.Status == "priced" {
 			price.Amount, price.Currency = &amount, currencies[market]
 		}
+		// A market that was asked for may not exist. Without a table, only one with
+		// a price of its own is known to.
+		if len(currencies) == 0 && inherited && market != microsoftReferenceMarket && price.Status == "priced" {
+			price.Status = "unverified"
+			unverified = append(unverified, market)
+		}
 		out.Markets = append(out.Markets, price)
+	}
+	if len(unverified) > 0 {
+		out.Notes = append(out.Notes, "could not check that the Store has these markets, which show the base price: "+strings.Join(unverified, ", "))
 	}
 
 	switch prices.Base {

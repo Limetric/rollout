@@ -151,7 +151,10 @@ func TestMicrosoftPricingWithoutATable(t *testing.T) {
 	if strings.Contains(res.completeness(), "could not check") {
 		t.Errorf("nobody asked for a market: %q", res.completeness())
 	}
-	res, err = runMicrosoftPricing(t.Context(), f.client, MicrosoftPricingArgs{AppID: testAppID, Markets: []string{"UK", "CN"}})
+	res, err = runMicrosoftPricing(t.Context(), f.client, MicrosoftPricingArgs{AppID: testAppID, Markets: []string{"UK", "CN", "US"}})
+	if got := describePrices(res.Markets); got != "CN own not_available NotAvailable; UK base unverified Tier2; US own priced Tier5" {
+		t.Errorf("markets = %q", got)
+	}
 	if err != nil || !strings.Contains(res.completeness(), "which show the base price: UK\n") {
 		t.Errorf("a market that may not exist: %q, %v", res.completeness(), err)
 	}
@@ -289,6 +292,11 @@ func TestMicrosoftAddOnPricing(t *testing.T) {
 	}
 	if !strings.Contains(res.completeness(), "no price table for add-ons") {
 		t.Errorf("notes = %q", res.completeness())
+	}
+
+	res, err = runMicrosoftPricing(t.Context(), c, MicrosoftPricingArgs{AddOnID: testAddOnID, Markets: []string{"UK", "US", "IN"}})
+	if err != nil || describePrices(res.Markets) != "IN own priced Tier1012; UK base unverified Tier1052; US base priced Tier1052" {
+		t.Errorf("chosen markets = %+v, %v", res.Markets, err)
 	}
 
 	addOn = `{"id":"` + testAddOnID + `","productId":"coins","productType":"Consumable"}`

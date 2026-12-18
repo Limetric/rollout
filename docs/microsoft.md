@@ -448,6 +448,7 @@ first submission, so start one in Partner Center to see the tiers.
 | --- | --- |
 | `priced` | `Free` or a price tier |
 | `not_available` | not sold in that market |
+| `unverified` | the base price, but `rollout` could not check that the Store has this market |
 | `unknown` | the API does not say what the price is, or uses a name that `rollout` does not know |
 
 This is the published price. A submission in progress is mentioned and not mixed
@@ -465,7 +466,8 @@ What the API leaves out:
   [Microsoft's price table](https://learn.microsoft.com/en-us/windows/uwp/monetize/get-price-tiers-for-an-app-submission),
   which exists for apps only. The number in a tier's name is not an amount.
 - **Whether an add-on's market exists.** Without a price table, `pricing` cannot
-  check a code such as `UK` (the Store has `GB`), and says so.
+  check a code such as `UK` (the Store has `GB`), and reports `unverified`. The
+  same goes for an app when its price table cannot be read.
 - **Which add-ons are subscriptions.** The API documents the types `Durable` and
   `Consumable` only. `may_be_subscription` is true for every add-on that is not
   a `Consumable`.
