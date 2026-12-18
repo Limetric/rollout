@@ -502,6 +502,22 @@ func TestMicrosoftAddOnsWithASubscription(t *testing.T) {
 	if err != nil || len(res.AddOns) != 1 || !strings.Contains(res.Message, "type Subscription") {
 		t.Errorf("a refusal on the second page: %+v, %v", res, err)
 	}
+	// So does a refusal of the account's list, also for an app that refuses its own.
+	answers[second] = page2
+	answers["inappproducts"] = `{"@nextLink":"inappproducts?skip=1","value":[
+		{"id":"A0","productType":"Durable","applications":{"value":[{"id":"9NSUBSCRIPTION"}]}},
+		{"id":"A1","productType":"Durable","applications":{"value":[{"id":"` + testAppID + `"}]}}]}`
+	answers["inappproducts?skip=1"] = refusal
+	for appID, want := range map[string]string{"": "A0 A1 A2 A3", "9NSUBSCRIPTION": "A0", testAppID: "A1 A2"} {
+		res, err := runMicrosoftAddOns(t.Context(), c, MicrosoftAddOnsArgs{AppID: appID})
+		var ids []string
+		for _, addOn := range res.AddOns {
+			ids = append(ids, addOn.AddOnID)
+		}
+		if got := strings.Join(ids, " "); err != nil || got != want || strings.Contains(res.Message, refused) != (appID != testAppID) {
+			t.Errorf("app %q after a page of the account's list: %s, %q, %v", appID, got, res.Message, err)
+		}
+	}
 }
 
 func TestMicrosoftPricingCommand(t *testing.T) {

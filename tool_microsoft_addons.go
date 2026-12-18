@@ -58,7 +58,7 @@ func runMicrosoftAddOns(ctx context.Context, c *MicrosoftClient, args MicrosoftA
 		out.AddOns = append(out.AddOns, addOn.info())
 	})
 	if microsoftUnsupportedType(err) != "" {
-		out, err := c.addOnsByApp(ctx, args.AppID)
+		out, err := c.addOnsByApp(ctx, args.AppID, out.AddOns)
 		if err != nil {
 			return MicrosoftAddOnsResult{}, toolError(tool, err)
 		}
@@ -91,8 +91,15 @@ func (a microsoftAddOn) info() MicrosoftAddOnInfo {
 // API does not manage, such as a subscription, makes it refuse the list of the
 // whole account and that of its app, but not those of other apps. The list of an
 // app holds IDs only.
-func (c *MicrosoftClient) addOnsByApp(ctx context.Context, appID string) (MicrosoftAddOnsResult, error) {
-	out := MicrosoftAddOnsResult{AddOns: []MicrosoftAddOnInfo{}}
+//
+// known are the add-ons that the account's list held before it was refused. Their
+// app may refuse its own list, so they are kept.
+func (c *MicrosoftClient) addOnsByApp(ctx context.Context, appID string, known []MicrosoftAddOnInfo) (MicrosoftAddOnsResult, error) {
+	out := MicrosoftAddOnsResult{AddOns: known}
+	seen := map[string]bool{}
+	for _, addOn := range known {
+		seen[addOn.AddOnID] = true
+	}
 	var incomplete []string
 	apps := []string{appID}
 	if appID == "" {
@@ -113,7 +120,7 @@ func (c *MicrosoftClient) addOnsByApp(ctx context.Context, appID string) (Micros
 			ids = append(ids, addOn.ID)
 		})
 		if kind := microsoftUnsupportedType(err); kind != "" {
-			incomplete = append(incomplete, fmt.Sprintf("app %s has an add-on of the type %s, and Microsoft's API then refuses to list the app's add-ons — look them up in Partner Center", app, kind))
+			incomplete = append(incomplete, fmt.Sprintf("app %s has an add-on of the type %s, and Microsoft's API then refuses to list the app's add-ons — look in Partner Center for those missing here", app, kind))
 		} else if err != nil && (!isMicrosoftNotFound(err) || len(ids) > 0) {
 			return out, fmt.Errorf("list the add-ons of app %s: %w", app, err)
 		}
@@ -121,6 +128,9 @@ func (c *MicrosoftClient) addOnsByApp(ctx context.Context, appID string) (Micros
 			incomplete = append(incomplete, fmt.Sprintf("only the first %d add-ons of app %s were read", len(ids), app))
 		}
 		for _, id := range ids {
+			if seen[id] {
+				continue
+			}
 			addOn, err := c.getAddOn(ctx, id)
 			if err != nil {
 				return out, err
