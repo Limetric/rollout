@@ -23,12 +23,9 @@ set -euo pipefail
 mkdir -p .git/info .review-scope
 echo '/.review-scope/' >>.git/info/exclude
 
-# The checkout may not persist its credentials, and the repository is private.
-# Hand the token to these fetches only, so nothing outlives this step.
+# The workflow supplies a step-scoped Git credential helper for private repos.
 git_fetch() {
-  git -c credential.helper= \
-    -c credential.helper='!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' \
-    fetch --quiet --no-tags "$@"
+  git fetch --quiet --no-tags "$@"
 }
 
 # Builds the diff from git: base...head, as GitHub's three-dot compare does.

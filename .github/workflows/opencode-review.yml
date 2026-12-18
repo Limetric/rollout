@@ -88,6 +88,13 @@ jobs:
         if: steps.scope.outputs.should-review == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # A sparse checkout can fetch missing blobs during git diff as well
+          # as git fetch. Authenticate both without writing credentials to disk.
+          GIT_CONFIG_COUNT: "2"
+          GIT_CONFIG_KEY_0: credential.helper
+          GIT_CONFIG_VALUE_0: ""
+          GIT_CONFIG_KEY_1: credential.helper
+          GIT_CONFIG_VALUE_1: '!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f'
           DIFF_BASE: ${{ steps.scope.outputs.diff-base }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
