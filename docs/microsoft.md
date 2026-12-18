@@ -472,6 +472,40 @@ What the API leaves out:
   `Consumable` only. `may_be_subscription` is true for every add-on that is not
   a `Consumable`.
 
+### Checking subscription prices
+
+This is for developing `rollout`. Microsoft does not document whether the API can
+change the price of a subscription, and a lowered price can never be raised again.
+A check in the test suite finds out with a test subscription:
+
+```bash
+MICROSOFT_PROBE_APP=9NBLGGH4R315 MICROSOFT_PROBE_SUBSCRIPTION=9NBLGGH4TNMP \
+  go test -tags integration -run TestIntegrationMicrosoftSubscription -count=1 -v .
+```
+
+It signs in the way `rollout` does. It stops if the add-on has a submission in
+progress. Otherwise it creates a draft with a lower base price, reads it back and
+deletes it, and does the same with a lower price in one market. It never commits
+a draft, so nothing is published. Then it checks that the published version is
+unchanged, and prints a report without the account's IDs. Read the report before
+you share it.
+
+| Variable | Meaning |
+| --- | --- |
+| `MICROSOFT_PROBE_APP` | Store ID of the app |
+| `MICROSOFT_PROBE_SUBSCRIPTION` | Store ID of its test subscription, which needs a published version |
+| `MICROSOFT_PROBE_DURABLE` | a one-time add-on to compare it with, which is only read (optional) |
+| `MICROSOFT_PROBE_TIER` | the lower tier to try, when no price table covers the subscription (optional) |
+| `MICROSOFT_PROBE_MARKET` | the market that gets a price of its own (default: `US`) |
+
+If it says that a draft could not be deleted, delete it on the add-on's page in
+Partner Center. A draft changes nothing for customers.
+
+A draft that is accepted does not prove that the price would be published. To find
+that out, lower the price of a subscription that no customer has, submit it, and
+compare `rollout microsoft pricing --addon` with Partner Center once it is live.
+That cannot be undone.
+
 ## MSI and EXE apps
 
 Apps that install with an MSI or EXE file use the

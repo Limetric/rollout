@@ -63,6 +63,10 @@ PLAY_SERVICE_ACCOUNT_FILE=key.json PLAY_PACKAGE_NAME=com.example.app \
 go test -tags integration -count=1 -v ./...
 ```
 
+`subscription_probe_test.go` is the opt-in check of Microsoft Store subscription
+prices. It stays in test code: no command may change a subscription's price
+before that check has shown what the API does.
+
 ## Layout
 
 Core (platform-neutral):
