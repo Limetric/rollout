@@ -23,6 +23,7 @@ the CLI, `<platform>_<tool>` over MCP. **Google Play is the complete platform
 today**; the Microsoft Store (`microsoft`) covers the listings, media,
 properties and packages of packaged apps and of MSI and EXE apps, which have an
 API of their own, plus the gradual rollouts and package flights of packaged apps.
+It reads the prices of packaged apps and their add-ons, and changes none.
 App Store Connect is the obvious next one, and the registry exists so it is a
 `platform_*.go` away. Shared infrastructure — `login`, `doctor`, `config`,
 `confirm`, `audit`, `mcp`, `version` — is unnamespaced but platform-aware
@@ -132,6 +133,8 @@ Microsoft Store provider:
 - `flights_microsoft.go` — `microsoftScope`: whose submissions are meant, the app's
   or a flight's. A flight submission is held in memory with its packages under
   the app's key, so both take the same edits.
+- `pricing_microsoft.go` — add-ons, prices and Microsoft's price table. The API
+  knows price tiers only: "Base" as a base price means one it cannot express.
 - `write_microsoft.go` — `create → edit → upload → read back → commit`, deleting
   its own draft on failure and reconciling a commit whose answer was lost.
 - `exe_microsoft.go` — the API for MSI and EXE apps. It reads their draft into

@@ -204,24 +204,10 @@ func (a MicrosoftUpdateDetailsArgs) properties(now time.Time) (map[string]any, e
 // dropping those already in effect.
 func marketEdits(sub microsoftSubmission, exclude, include []string) (off, on []string, err error) {
 	excluded, ownPrice := sub.marketCodes()
-	clean := func(codes []string) ([]string, error) {
-		var out []string
-		for _, code := range codes {
-			code = strings.ToUpper(strings.TrimSpace(code))
-			if !microsoftMarketPattern.MatchString(code) {
-				return nil, fmt.Errorf("market %q is not a two-letter country code", code)
-			}
-			if !slices.Contains(out, code) {
-				out = append(out, code)
-			}
-		}
-		slices.Sort(out)
-		return out, nil
-	}
-	if exclude, err = clean(exclude); err != nil {
+	if exclude, err = cleanMarkets(exclude); err != nil {
 		return nil, nil, err
 	}
-	if include, err = clean(include); err != nil {
+	if include, err = cleanMarkets(include); err != nil {
 		return nil, nil, err
 	}
 	// Without a base price, only markets with their own one sell the app.

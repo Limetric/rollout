@@ -17,10 +17,12 @@ import (
 // app's but hold little more than packages.
 
 // microsoftScope says whose submissions are meant: an app's own, or those of one
-// of its flights.
+// of its flights or add-ons.
 type microsoftScope struct {
+	// AppID is empty for an add-on until getProduct looked up whose it is.
 	AppID    string `json:"app_id"`
 	FlightID string `json:"flight_id,omitempty"`
+	AddOnID  string `json:"addon_id,omitempty"`
 }
 
 // microsoftFlightID is the optional flight ID in the arguments of a tool. Leaving
@@ -65,6 +67,9 @@ func resolveMicrosoftScope(appID string, flightID microsoftFlightID) (microsoftS
 }
 
 func (s microsoftScope) path() string {
+	if s.AddOnID != "" {
+		return "inappproducts/" + s.AddOnID
+	}
 	if s.FlightID != "" {
 		return "applications/" + s.AppID + "/flights/" + s.FlightID
 	}
@@ -77,6 +82,9 @@ func (s microsoftScope) submissionPath(submissionID string) string {
 
 // flags are what a command takes to act on the same submissions.
 func (s microsoftScope) flags() string {
+	if s.AddOnID != "" {
+		return "--addon " + s.AddOnID
+	}
 	if s.FlightID != "" {
 		return "--app " + s.AppID + " --flight " + s.FlightID
 	}
@@ -85,6 +93,9 @@ func (s microsoftScope) flags() string {
 
 // noun, everybody and people name the scope and its audience in messages.
 func (s microsoftScope) noun() string {
+	if s.AddOnID != "" {
+		return "add-on"
+	}
 	if s.FlightID != "" {
 		return "flight"
 	}
@@ -168,11 +179,14 @@ func (f microsoftFlight) groups() string {
 	return "group " + strings.Join(f.GroupIDs, ", ")
 }
 
-// microsoftProduct is an app, or one flight of it, with its submissions.
+// microsoftProduct is an app, or one flight or add-on of it, with its
+// submissions.
 type microsoftProduct struct {
 	microsoftScope
+	// app is not loaded for an add-on.
 	app    microsoftApplication
 	flight microsoftFlight
+	addOn  microsoftAddOn
 	// flights are all flights of the app, when loadAudience was called.
 	flights []microsoftFlight
 }
@@ -210,6 +224,9 @@ func (p microsoftProduct) audience() string {
 }
 
 func (p microsoftProduct) publishedID() string {
+	if p.AddOnID != "" {
+		return p.addOn.LastPublished.id()
+	}
 	if p.FlightID != "" {
 		return p.flight.LastPublished.id()
 	}
@@ -217,6 +234,9 @@ func (p microsoftProduct) publishedID() string {
 }
 
 func (p microsoftProduct) pendingID() string {
+	if p.AddOnID != "" {
+		return p.addOn.Pending.id()
+	}
 	if p.FlightID != "" {
 		return p.flight.Pending.id()
 	}
@@ -244,6 +264,12 @@ func (p microsoftProduct) flightRef() MicrosoftFlightRef {
 func (c *MicrosoftClient) getProduct(ctx context.Context, scope microsoftScope) (microsoftProduct, error) {
 	out := microsoftProduct{microsoftScope: scope}
 	var err error
+	if scope.AddOnID != "" {
+		if out.addOn, err = c.getAddOn(ctx, scope.AddOnID); err == nil {
+			out.AppID = out.addOn.appID()
+		}
+		return out, err
+	}
 	if out.app, err = c.getApplication(ctx, scope.AppID); err != nil || scope.FlightID == "" {
 		return out, err
 	}
