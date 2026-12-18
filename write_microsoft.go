@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -156,8 +157,12 @@ func (c *MicrosoftClient) applyMutation(ctx context.Context, p *PendingMutation)
 
 func applyStaged[P any](ctx context.Context, p *PendingMutation, apply func(context.Context, P) (*applyOutcome, error)) (*applyOutcome, error) {
 	var payload P
-	if err := json.Unmarshal(p.Payload, &payload); err != nil {
-		return nil, fmt.Errorf("decode the staged write: %w", err)
+	d := json.NewDecoder(bytes.NewReader(p.Payload))
+	// A newer version may have staged a change that this one does not know.
+	// Leaving it out would send off something else than was previewed.
+	d.DisallowUnknownFields()
+	if err := d.Decode(&payload); err != nil {
+		return nil, fmt.Errorf("decode the staged write: %w — it may have been staged by another version of rollout; run the command again", err)
 	}
 	return apply(ctx, payload)
 }
