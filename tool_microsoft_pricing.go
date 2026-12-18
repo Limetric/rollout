@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -125,6 +126,19 @@ func runMicrosoftPricing(ctx context.Context, c *MicrosoftClient, args Microsoft
 	}
 
 	currencies := table.currencies()
+	// A market that was asked for may not exist. Without a table, only one with a
+	// price of its own is known to.
+	var unchecked []string
+	if len(currencies) == 0 {
+		for _, market := range markets {
+			if _, inherited := prices.in(market); inherited {
+				unchecked = append(unchecked, market)
+			}
+		}
+	}
+	if len(unchecked) > 0 {
+		out.Notes = append(out.Notes, "could not check that the Store has these markets, which show the base price: "+strings.Join(unchecked, ", "))
+	}
 	if len(markets) == 0 {
 		markets = slices.AppendSeq([]string{microsoftReferenceMarket}, maps.Keys(prices.Markets))
 		if args.AllMarkets {
@@ -214,11 +228,13 @@ func runMicrosoftPriceTiers(ctx context.Context, c *MicrosoftClient, args Micros
 		return MicrosoftPriceTiersResult{}, toolError(tool, err)
 	}
 	out := MicrosoftPriceTiersResult{AppID: scope.AppID, Name: product.app.PrimaryName, Currencies: map[string]string{}, Tiers: []MicrosoftPriceTier{}}
-	if product.publishedID() == "" {
-		out.Message = "this app has no published version yet, and the price table comes with one"
+	// Before the first release, the submission in progress has the table.
+	submissionID := cmp.Or(product.publishedID(), product.pendingID())
+	if submissionID == "" {
+		out.Message = "this app has no submission yet, and the price table comes with one — start the first one in Partner Center"
 		return out, nil
 	}
-	table, err := c.priceTable(ctx, scope, product.publishedID())
+	table, err := c.priceTable(ctx, scope, submissionID)
 	if err != nil {
 		return MicrosoftPriceTiersResult{}, toolError(tool, err)
 	}

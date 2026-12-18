@@ -441,6 +441,9 @@ that differ from it. `pricing` lists the base price, those markets and the US;
 every other market follows the base price. `--market` picks the markets to show,
 and `--all-markets` shows all of them.
 
+Before an app's first release, `pricing tiers` takes the price table from its
+first submission, so start one in Partner Center to see the tiers.
+
 | Status | Meaning |
 | --- | --- |
 | `priced` | `Free` or a price tier |
@@ -461,6 +464,8 @@ What the API leaves out:
 - **Amounts for add-ons.** Amounts come from
   [Microsoft's price table](https://learn.microsoft.com/en-us/windows/uwp/monetize/get-price-tiers-for-an-app-submission),
   which exists for apps only. The number in a tier's name is not an amount.
+- **Whether an add-on's market exists.** Without a price table, `pricing` cannot
+  check a code such as `UK` (the Store has `GB`), and says so.
 - **Which add-ons are subscriptions.** The API documents the types `Durable` and
   `Consumable` only. `may_be_subscription` is true for every add-on that is not
   a `Consumable`.

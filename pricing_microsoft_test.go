@@ -25,12 +25,20 @@ const testPriceTable = `{"domainDataVersion": 1, "isAdvancedPricingModel": true,
 // withPriceTable serves a price table next to the app.
 func withPriceTable(f *submissionFake, status int, body string) {
 	f.intercept = func(w http.ResponseWriter, _ *http.Request, call string) bool {
-		if call != "GET /submissions/100/priceTiers" {
+		if call != "GET /submissions/"+f.tableOf()+"/priceTiers" {
 			return false
 		}
 		writeJSON(w, status, body)
 		return true
 	}
+}
+
+// tableOf is the submission whose price table can be read.
+func (f *submissionFake) tableOf() string {
+	if f.published == nil && f.draft != nil {
+		return f.draft.text("id")
+	}
+	return "100"
 }
 
 // describePrices renders prices as "US own priced Tier5 4.99 USD".
@@ -137,6 +145,13 @@ func TestMicrosoftPricingWithoutATable(t *testing.T) {
 	if err != nil || describePrices(res.Markets) != "CN own not_available NotAvailable; US own priced Tier5" || !strings.Contains(res.completeness(), "no table") {
 		t.Errorf("result = %+v, %v", res, err)
 	}
+	if strings.Contains(res.completeness(), "could not check") {
+		t.Errorf("nobody asked for a market: %q", res.completeness())
+	}
+	res, err = runMicrosoftPricing(t.Context(), f.client, MicrosoftPricingArgs{AppID: testAppID, Markets: []string{"UK", "CN"}})
+	if err != nil || !strings.Contains(res.completeness(), "which show the base price: UK\n") {
+		t.Errorf("a market that may not exist: %q, %v", res.completeness(), err)
+	}
 	// Which markets there are comes from the table.
 	if _, err := runMicrosoftPricing(t.Context(), f.client, MicrosoftPricingArgs{AppID: testAppID, AllMarkets: true}); err == nil {
 		t.Error("all markets were listed without a table")
@@ -156,12 +171,18 @@ func TestMicrosoftPricingDraftsAndUnpublishedApps(t *testing.T) {
 	if err != nil || res.BasePriceID != "Tier2" || res.Pending == nil || !strings.Contains(res.completeness(), "submission 200") {
 		t.Errorf("with a draft: %+v, %v", res, err)
 	}
-	f.published, f.draft = nil, nil
+	// A first submission has a price table before anything is published.
+	f.published = nil
+	tiers, err := runMicrosoftPriceTiers(t.Context(), f.client, MicrosoftPriceTiersArgs{AppID: testAppID, Markets: []string{"US"}})
+	if err != nil || tiers.Message != "" || len(tiers.Tiers) != 3 {
+		t.Errorf("tiers for a first submission: %+v, %v", tiers, err)
+	}
+	f.draft = nil
 	res, err = runMicrosoftPricing(t.Context(), f.client, MicrosoftPricingArgs{AppID: testAppID})
 	if err != nil || res.Message == "" || res.BaseStatus != "" || len(res.Markets) != 0 {
 		t.Errorf("unpublished: %+v, %v", res, err)
 	}
-	tiers, err := runMicrosoftPriceTiers(t.Context(), f.client, MicrosoftPriceTiersArgs{AppID: testAppID, Markets: []string{"US"}})
+	tiers, err = runMicrosoftPriceTiers(t.Context(), f.client, MicrosoftPriceTiersArgs{AppID: testAppID, Markets: []string{"US"}})
 	if err != nil || tiers.Message == "" || len(tiers.Tiers) != 0 {
 		t.Errorf("tiers of an unpublished app: %+v, %v", tiers, err)
 	}
