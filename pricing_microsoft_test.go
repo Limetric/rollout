@@ -162,6 +162,11 @@ func TestMicrosoftPricingWithoutATable(t *testing.T) {
 	if _, err := runMicrosoftPricing(t.Context(), f.client, MicrosoftPricingArgs{AppID: testAppID, AllMarkets: true}); err == nil {
 		t.Error("all markets were listed without a table")
 	}
+	f.published["pricing"] = map[string]any{"priceId": "NotAvailable"}
+	res, err = runMicrosoftPricing(t.Context(), f.client, MicrosoftPricingArgs{AppID: testAppID, Markets: []string{"UK"}})
+	if err != nil || describePrices(res.Markets) != "UK base not_available NotAvailable" || strings.Contains(res.completeness(), "could not check") {
+		t.Errorf("not sold by default: %+v, %v", res, err)
+	}
 	withPriceTable(f, http.StatusOK, `{}`)
 	if _, err := runMicrosoftPriceTiers(t.Context(), f.client, MicrosoftPriceTiersArgs{AppID: testAppID, Markets: []string{"US"}}); err == nil || !strings.Contains(err.Error(), "empty") {
 		t.Errorf("an empty table: %v", err)
