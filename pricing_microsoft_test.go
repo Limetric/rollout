@@ -142,8 +142,8 @@ func TestMicrosoftPricingWithoutATable(t *testing.T) {
 		t.Error("all markets were listed without a table")
 	}
 	withPriceTable(f, http.StatusOK, `{}`)
-	if _, err := runMicrosoftPriceTiers(t.Context(), f.client, MicrosoftPriceTiersArgs{AppID: testAppID, Markets: []string{"US"}}); err == nil {
-		t.Error("an empty table was shown as one")
+	if _, err := runMicrosoftPriceTiers(t.Context(), f.client, MicrosoftPriceTiersArgs{AppID: testAppID, Markets: []string{"US"}}); err == nil || !strings.Contains(err.Error(), "empty") {
+		t.Errorf("an empty table: %v", err)
 	}
 }
 
@@ -307,7 +307,6 @@ func TestMicrosoftAddOns(t *testing.T) {
 	if want := "A1/9NBLGGH4R315/Durable/true/1/ A2/9NOTHERAPP/Durable/true// A3/9NBLGGH4R315/Consumable/false//2 A4//Subscription/true//"; err != nil || show(all) != want || all.Message != "" {
 		t.Errorf("all = %s, %q, %v", show(all), all.Message, err)
 	}
-	// Store IDs are the same in any case.
 	one, err := runMicrosoftAddOns(t.Context(), c, MicrosoftAddOnsArgs{AppID: " " + testAppID})
 	if err != nil || show(one) != "A1/9NBLGGH4R315/Durable/true/1/ A3/9NBLGGH4R315/Consumable/false//2" {
 		t.Errorf("one app = %s, %v", show(one), err)
@@ -328,6 +327,17 @@ func TestMicrosoftAddOns(t *testing.T) {
 	}
 	if _, err := runMicrosoftAddOns(t.Context(), c, MicrosoftAddOnsArgs{}); err == nil || !strings.Contains(err.Error(), "Manager role") {
 		t.Errorf("without permission: %v", err)
+	}
+	// A 404 after the first page is not an account without add-ons.
+	list = func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("skip") != "" {
+			writeJSON(w, http.StatusNotFound, `{}`)
+			return
+		}
+		writeJSON(w, http.StatusOK, `{"@nextLink":"inappproducts?skip=1","value":[{"id":"A"}]}`)
+	}
+	if _, err := runMicrosoftAddOns(t.Context(), c, MicrosoftAddOnsArgs{}); err == nil {
+		t.Error("a list that broke off was shown as complete")
 	}
 	page := 0
 	list = func(w http.ResponseWriter, _ *http.Request) {
