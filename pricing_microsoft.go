@@ -25,13 +25,30 @@ const microsoftBasePrice = "Base"
 // microsoftTierPattern matches the prices that the API can read and set.
 var microsoftTierPattern = regexp.MustCompile(`^(Free|Tier[0-9]+)$`)
 
+// microsoftUnsupportedTypePattern matches how the API refuses an add-on of a type
+// that it does not manage, such as Subscription.
+var microsoftUnsupportedTypePattern = regexp.MustCompile(`does not support in-app-product type: *(\w+)`)
+
+// microsoftUnsupportedType is the type of add-on that a request was refused for,
+// or empty when err is about something else.
+func microsoftUnsupportedType(err error) string {
+	var apiErr *microsoftAPIError
+	if !errors.As(err, &apiErr) {
+		return ""
+	}
+	if match := microsoftUnsupportedTypePattern.FindStringSubmatch(apiErr.Message); match != nil {
+		return match[1]
+	}
+	return ""
+}
+
 // microsoftAddOn is an add-on as the API returns it.
 type microsoftAddOn struct {
 	ID string `json:"id"`
 	// ProductID is the name that the developer gave it, which app code uses.
 	ProductID string `json:"productId"`
-	// Type is documented as Durable or Consumable. How the API reports a
-	// subscription is not documented.
+	// Type is Durable or Consumable. The API refuses requests about others, see
+	// microsoftUnsupportedType.
 	Type         string `json:"productType"`
 	Applications struct {
 		Value []struct {
@@ -49,9 +66,6 @@ func (a microsoftAddOn) appID() string {
 	}
 	return a.Applications.Value[0].ID
 }
-
-// mayBeSubscription is whether the type leaves open that this is a subscription.
-func (a microsoftAddOn) mayBeSubscription() bool { return a.Type != "Consumable" }
 
 // microsoftAddOnID is the optional add-on ID in the arguments of a tool. An
 // empty or null one is refused, as for a flight: it must not turn a question
@@ -101,6 +115,9 @@ func (c *MicrosoftClient) getAddOn(ctx context.Context, id string) (microsoftAdd
 	err := c.do(ctx, http.MethodGet, "inappproducts/"+id, nil, nil, &addOn)
 	if isMicrosoftNotFound(err) {
 		return addOn, fmt.Errorf("no add-on %s in this account — `rollout microsoft addons` lists them: %w", id, err)
+	}
+	if kind := microsoftUnsupportedType(err); kind != "" {
+		return addOn, fmt.Errorf("add-on %s has the type %s, which Microsoft's API does not give access to — use Partner Center for it: %w", id, kind, err)
 	}
 	return addOn, err
 }

@@ -498,8 +498,9 @@ rollout microsoft rollout set --app 9NBLGGH4R315 --percentage 50   # once it is 
   amounts. A new `--base` reaches every market without a price of its own. Ask the
   user to check Partner Center for sales and scheduled price changes, which no
   command shows.
-- `may_be_subscription` means just that. Ask the user, or have them look it up in
-  Partner Center, before you call an add-on a subscription or a one-time purchase.
+- Microsoft's API does not support subscriptions. `microsoft addons` cannot list
+  the add-ons of an app that has one, and names that app in its message. That does
+  not mean the app has no add-ons: send the user to Partner Center for them.
 - A refusal about the app's price means the API cannot keep it. Do not look for
   a way around it: send the user to Partner Center.
 - Leaving a field out keeps it. Empty one with `--clear <field>`.

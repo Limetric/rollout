@@ -44,9 +44,8 @@ type MicrosoftMarketPrice struct {
 // MicrosoftPricingResult is the published price.
 type MicrosoftPricingResult struct {
 	MicrosoftAppState
-	AddOnID           string `json:"addon_id,omitempty"`
-	AddOnType         string `json:"addon_type,omitempty" jsonschema:"the type of the add-on as Partner Center names it"`
-	MayBeSubscription bool   `json:"may_be_subscription,omitempty" jsonschema:"whether the add-on can be a subscription; the API does not tell one from a one-time add-on"`
+	AddOnID   string `json:"addon_id,omitempty"`
+	AddOnType string `json:"addon_type,omitempty" jsonschema:"the type of the add-on as Partner Center names it"`
 
 	BasePriceID string                 `json:"base_price_id,omitempty" jsonschema:"the price in every market that has no own one: Free, or a price tier"`
 	BaseStatus  string                 `json:"base_status,omitempty" jsonschema:"priced, not_available, or unknown"`
@@ -98,7 +97,6 @@ func runMicrosoftPricing(ctx context.Context, c *MicrosoftClient, args Microsoft
 	}
 	if scope.AddOnID != "" {
 		out.Name, out.AddOnID, out.AddOnType = product.addOn.ProductID, scope.AddOnID, product.addOn.Type
-		out.MayBeSubscription = product.addOn.mayBeSubscription()
 	}
 	sub, err := c.readPublishedOf(ctx, product, &out.MicrosoftAppState)
 	if err != nil {

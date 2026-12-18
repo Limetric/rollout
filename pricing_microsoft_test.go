@@ -289,7 +289,7 @@ func TestMicrosoftAddOnPricing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.AppID != testAppID || res.AddOnID != testAddOnID || res.Name != "pro_monthly" || !res.MayBeSubscription || res.Pending == nil || res.Pending.Stage != "draft" {
+	if res.AppID != testAppID || res.AddOnID != testAddOnID || res.Name != "pro_monthly" || res.Pending == nil || res.Pending.Stage != "draft" {
 		t.Errorf("add-on = %+v", res)
 	}
 	if got := describePrices(res.Markets); got != "IN own priced Tier1012; US base priced Tier1052" {
@@ -306,7 +306,7 @@ func TestMicrosoftAddOnPricing(t *testing.T) {
 
 	addOn = `{"id":"` + testAddOnID + `","productId":"coins","productType":"Consumable"}`
 	res, err = runMicrosoftPricing(t.Context(), c, MicrosoftPricingArgs{AddOnID: testAddOnID})
-	if err != nil || res.MayBeSubscription || !strings.Contains(res.Message, "this add-on has no published version") {
+	if err != nil || !strings.Contains(res.Message, "this add-on has no published version") {
 		t.Errorf("unpublished consumable = %+v, %v", res, err)
 	}
 	if _, err := runMicrosoftPricing(t.Context(), c, MicrosoftPricingArgs{AddOnID: "9NOSUCHADDON"}); err == nil || !strings.Contains(err.Error(), "microsoft addons") {
@@ -325,7 +325,7 @@ func TestMicrosoftAddOns(t *testing.T) {
 			return
 		}
 		writeJSON(w, http.StatusOK, `{"value":[{"id":"A3","productId":"coins","productType":"Consumable","applications":{"value":[{"id":"9NBLGGH4R315"}]},"pendingInAppProductSubmission":{"id":"2"}},
-			{"id":"A4","productId":"new","productType":"Subscription"}]}`)
+			{"id":"A4","productId":"new","productType":"Durable"}]}`)
 	}
 	store.api = func(w http.ResponseWriter, r *http.Request) {
 		switch strings.TrimPrefix(r.URL.Path, "/"+microsoftAPIPath+"/") {
@@ -341,16 +341,16 @@ func TestMicrosoftAddOns(t *testing.T) {
 	show := func(res MicrosoftAddOnsResult) string {
 		var out []string
 		for _, a := range res.AddOns {
-			out = append(out, fmt.Sprintf("%s/%s/%s/%t/%s/%s", a.AddOnID, a.AppID, a.Type, a.MayBeSubscription, a.PublishedSubmissionID, a.PendingSubmissionID))
+			out = append(out, fmt.Sprintf("%s/%s/%s/%s/%s", a.AddOnID, a.AppID, a.Type, a.PublishedSubmissionID, a.PendingSubmissionID))
 		}
 		return strings.Join(out, " ")
 	}
 	all, err := runMicrosoftAddOns(t.Context(), c, MicrosoftAddOnsArgs{})
-	if want := "A1/9NBLGGH4R315/Durable/true/1/ A2/9NOTHERAPP/Durable/true// A3/9NBLGGH4R315/Consumable/false//2 A4//Subscription/true//"; err != nil || show(all) != want || all.Message != "" {
+	if want := "A1/9NBLGGH4R315/Durable/1/ A2/9NOTHERAPP/Durable// A3/9NBLGGH4R315/Consumable//2 A4//Durable//"; err != nil || show(all) != want || all.Message != "" {
 		t.Errorf("all = %s, %q, %v", show(all), all.Message, err)
 	}
 	one, err := runMicrosoftAddOns(t.Context(), c, MicrosoftAddOnsArgs{AppID: " " + testAppID})
-	if err != nil || show(one) != "A1/9NBLGGH4R315/Durable/true/1/ A3/9NBLGGH4R315/Consumable/false//2" {
+	if err != nil || show(one) != "A1/9NBLGGH4R315/Durable/1/ A3/9NBLGGH4R315/Consumable//2" {
 		t.Errorf("one app = %s, %v", show(one), err)
 	}
 	if _, err := runMicrosoftAddOns(t.Context(), c, MicrosoftAddOnsArgs{AppID: "9NOSUCHAPP"}); err == nil {
@@ -389,6 +389,134 @@ func TestMicrosoftAddOns(t *testing.T) {
 	res, err := runMicrosoftAddOns(t.Context(), c, MicrosoftAddOnsArgs{AppID: testAppID})
 	if err != nil || len(res.AddOns) != 0 || !strings.Contains(res.completeness(), fmt.Sprint(maxPages)) {
 		t.Errorf("a capped list says %q, %v", res.Message, err)
+	}
+}
+
+// One subscription makes the API refuse the list of the whole account.
+func TestMicrosoftAddOnsWithASubscription(t *testing.T) {
+	const refusal = `{"code":"NotAllowed","message":"API does not support in-app-product type: Subscription"}`
+	setMicrosoftEnv(t)
+	store := newFakeStore(t)
+	answers := map[string]string{
+		"inappproducts":                                           refusal,
+		"applications":                                            `{"value":[{"id":"` + testAppID + `"},{"id":"9NSUBSCRIPTION"},{"id":"9NOTHERAPP"},{"id":"9NOADDONS"}]}`,
+		"applications/9NOADDONS":                                  `{"id":"9NOADDONS"}`,
+		"applications/9NSUBSCRIPTION":                             `{"id":"9NSUBSCRIPTION"}`,
+		"applications/9NSUBSCRIPTION/listinappproducts":           refusal,
+		"applications/" + testAppID:                               `{"id":"` + testAppID + `"}`,
+		"applications/" + testAppID + "/listinappproducts":        `{"@nextLink":"applications/X/listinappproducts/?skip=1","value":[{"inAppProductId":"A1"}]}`,
+		"applications/" + testAppID + "/listinappproducts?skip=1": `{"value":[{"inAppProductId":"A2"}]}`,
+		"inappproducts/A1":                                        `{"id":"A1","productId":"pro","productType":"Durable","lastPublishedInAppProductSubmission":{"id":"1"}}`,
+		"inappproducts/A2":                                        `{"id":"A2","productId":"max","productType":"Durable"}`,
+		"applications/9NOTHERAPP/listinappproducts":               `{"value":[{"inAppProductId":"A3"}]}`,
+		"inappproducts/A3":                                        `{"id":"A3","productId":"coins","productType":"Consumable"}`,
+	}
+	store.api = func(w http.ResponseWriter, r *http.Request) {
+		path := strings.TrimPrefix(r.URL.Path, "/"+microsoftAPIPath+"/")
+		if skip := r.URL.Query().Get("skip"); skip != "" {
+			path += "?skip=" + skip
+		}
+		switch body, ok := answers[path]; {
+		case !ok:
+			writeJSON(w, http.StatusNotFound, `{}`)
+		case strings.Contains(body, `"code"`):
+			writeJSON(w, http.StatusBadRequest, body)
+		default:
+			writeJSON(w, http.StatusOK, body)
+		}
+	}
+	c := store.client(t, mustLoadMicrosoft(t))
+	const want = "A1,pro,9NBLGGH4R315,Durable,1,\nA2,max,9NBLGGH4R315,Durable,,\n"
+	const refused = "app 9NSUBSCRIPTION has an add-on of the type Subscription"
+	for args, want := range map[MicrosoftAddOnsArgs]struct{ rows, message string }{
+		{AppID: testAppID}:        {want, ""},
+		{AppID: "9NSUBSCRIPTION"}: {"", refused},
+		{AppID: "9NOADDONS"}:      {"", "this app has no add-ons"},
+		{}:                        {want + "A3,coins,9NOTHERAPP,Consumable,,\n", refused},
+	} {
+		res, err := runMicrosoftAddOns(t.Context(), c, args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		if err := printResult(&out, "csv", res); err != nil {
+			t.Fatal(err)
+		}
+		if _, rows, _ := strings.Cut(out.String(), "\n"); rows != want.rows || !strings.HasPrefix(res.Message, want.message) || (want.message == "") != (res.Message == "") || want.message == refused && strings.Contains(res.Message, "no add-ons") {
+			t.Errorf("%+v: rows = %q, message = %q", args, rows, res.Message)
+		}
+	}
+	_, err := runMicrosoftPricing(t.Context(), c, MicrosoftPricingArgs{AddOnID: "9NBLGGH4TNMP"})
+	if err == nil || strings.Contains(err.Error(), "type Subscription") {
+		t.Errorf("a missing add-on: %v", err)
+	}
+	answers["inappproducts/"+testAddOnID] = refusal
+	if _, err := runMicrosoftPricing(t.Context(), c, MicrosoftPricingArgs{AddOnID: testAddOnID}); err == nil || !strings.Contains(err.Error(), "type Subscription") || !strings.Contains(err.Error(), "use Partner Center") {
+		t.Errorf("the price of a subscription: %v", err)
+	}
+	// A list that never ends is cut off, and says so.
+	page := 0
+	endless := func(w http.ResponseWriter, r *http.Request, path, item string) bool {
+		if !strings.HasSuffix(r.URL.Path, path) {
+			return false
+		}
+		page++
+		writeJSON(w, http.StatusOK, fmt.Sprintf(`{"@nextLink":"x?skip=%d","value":[%s]}`, page, item))
+		return true
+	}
+	plain := store.api
+	for path, tc := range map[string]struct{ item, want string }{
+		"/applications":      {`{"id":"9NOTHERAPP"}`, "apps were read"},
+		"/listinappproducts": {`{"inAppProductId":"A2"}`, "add-ons of app " + testAppID + " were read"},
+	} {
+		store.api = func(w http.ResponseWriter, r *http.Request) {
+			if !endless(w, r, path, tc.item) {
+				plain(w, r)
+			}
+		}
+		if res, err := runMicrosoftAddOns(t.Context(), c, MicrosoftAddOnsArgs{}); err != nil || !strings.Contains(res.Message, tc.want) {
+			t.Errorf("endless %s: message = %q, %v", path, res.Message, err)
+		}
+	}
+	store.api = plain
+	// Anything else that goes wrong must not shorten the list.
+	for _, path := range []string{"inappproducts/A1", "applications/" + testAppID + "/listinappproducts", "applications/" + testAppID + "/listinappproducts?skip=1"} {
+		before := answers[path]
+		answers[path] = `{"code":"Forbidden","message":"no"}`
+		if res, err := runMicrosoftAddOns(t.Context(), c, MicrosoftAddOnsArgs{}); err == nil {
+			t.Errorf("%s failed, but the list is %+v", path, res)
+		}
+		answers[path] = before
+	}
+	// Neither must a 404 after the first page, although a first one means none.
+	second := "applications/" + testAppID + "/listinappproducts?skip=1"
+	page2 := answers[second]
+	delete(answers, second)
+	if res, err := runMicrosoftAddOns(t.Context(), c, MicrosoftAddOnsArgs{}); err == nil {
+		t.Errorf("a list that broke off was shown as complete: %+v", res)
+	}
+	answers[second] = page2
+	// A refusal after the first page keeps what that page held.
+	answers[second] = refusal
+	res, err := runMicrosoftAddOns(t.Context(), c, MicrosoftAddOnsArgs{AppID: testAppID})
+	if err != nil || len(res.AddOns) != 1 || !strings.Contains(res.Message, "type Subscription") {
+		t.Errorf("a refusal on the second page: %+v, %v", res, err)
+	}
+	// So does a refusal of the account's list, also for an app that refuses its own.
+	answers[second] = page2
+	answers["inappproducts"] = `{"@nextLink":"inappproducts?skip=1","value":[
+		{"id":"A0","productType":"Durable","applications":{"value":[{"id":"9NSUBSCRIPTION"}]}},
+		{"id":"A1","productType":"Durable","applications":{"value":[{"id":"` + testAppID + `"}]}}]}`
+	answers["inappproducts?skip=1"] = refusal
+	for appID, want := range map[string]string{"": "A0 A1 A2 A3", "9NSUBSCRIPTION": "A0", testAppID: "A1 A2"} {
+		res, err := runMicrosoftAddOns(t.Context(), c, MicrosoftAddOnsArgs{AppID: appID})
+		var ids []string
+		for _, addOn := range res.AddOns {
+			ids = append(ids, addOn.AddOnID)
+		}
+		if got := strings.Join(ids, " "); err != nil || got != want || strings.Contains(res.Message, refused) != (appID != testAppID) {
+			t.Errorf("app %q after a page of the account's list: %s, %q, %v", appID, got, res.Message, err)
+		}
 	}
 }
 
