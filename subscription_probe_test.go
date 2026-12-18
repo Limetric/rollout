@@ -328,38 +328,46 @@ func (p *subscriptionProbe) lowerTier(table *microsoftPriceTable, source string,
 			amounts[t.PriceID] = t.Prices
 		}
 	}
-	// compare returns the smallest price cut across the markets, as a share of the
-	// price. It is not positive when the price rises or stays the same somewhere.
-	compare := func(next string) (cut float64, comparable bool) {
+	// compare returns the smallest known price cut across the markets, as a share
+	// of the price. It is not positive when the price is known to rise or stay the
+	// same somewhere. It is complete when the table covers every market.
+	compare := func(next string) (cut float64, complete bool) {
 		if len(markets) == 0 {
-			return 0, false
+			// Without a table, the markets that follow the base price are unknown.
+			if next == before.Base {
+				return 0, false
+			}
+			return 1, false
 		}
-		cut = 1
+		cut, complete = 1, true
 		for _, market := range markets {
 			id, _ := before.in(market)
 			old, ok := amounts[id][market]
 			now, ok2 := amounts[next][market]
-			if !ok || !ok2 {
-				return 0, false
+			switch {
+			case id == next:
+				cut = min(cut, 0)
+			case !ok || !ok2:
+				complete = false
+			case old <= 0:
+				cut = min(cut, 0)
+			default:
+				cut = min(cut, (old-now)/old)
 			}
-			if old <= 0 {
-				return 0, true
-			}
-			cut = min(cut, (old-now)/old)
 		}
-		return cut, true
+		return cut, complete
 	}
 	proof := "lower in every affected market according to the " + source
 	if p.Tier != "" {
 		if !microsoftTierPattern.MatchString(p.Tier) {
 			return "", "", fmt.Errorf("%q is not a price tier", p.Tier)
 		}
-		cut, comparable := compare(p.Tier)
+		cut, complete := compare(p.Tier)
 		switch {
-		case !comparable:
-			return p.Tier, "unproven: no price table covers both prices in every affected market", nil
 		case cut <= 0:
 			return "", "", fmt.Errorf("%s is not lower in every affected market", p.Tier)
+		case !complete:
+			return p.Tier, "unproven: no price table covers both prices in every affected market", nil
 		}
 		return p.Tier, proof, nil
 	}
@@ -368,7 +376,7 @@ func (p *subscriptionProbe) lowerTier(table *microsoftPriceTable, source string,
 		if !strings.HasPrefix(id, "Tier") {
 			continue
 		}
-		if cut, comparable := compare(id); comparable && cut > 0 && cut < best {
+		if cut, complete := compare(id); complete && cut > 0 && cut < best {
 			tier, best = id, cut
 		}
 	}
@@ -386,7 +394,11 @@ func (p *subscriptionProbe) try(ctx context.Context, published microsoftSubmissi
 		return err
 	}
 	path := p.scope().path() + "/submissions"
-	draft, err := p.client.submissionCall(ctx, http.MethodPost, path, nil)
+	// Giving up now would lose the ID of a draft that gets created anyway, and
+	// with it the way to delete it.
+	createCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+	defer cancel()
+	draft, err := p.client.submissionCall(createCtx, http.MethodPost, path, nil)
 	if err != nil {
 		result.record("create a draft", err)
 		if ambiguousMicrosoftError(err) {
@@ -400,13 +412,18 @@ func (p *subscriptionProbe) try(ctx context.Context, published microsoftSubmissi
 		return errors.New("a draft was created, but the answer does not say which — delete it in Partner Center")
 	}
 	p.guard.owned[id] = true
-	p.attempt(ctx, published, draft, result, change)
+	stopped := ctx.Err()
+	if stopped != nil {
+		result.Outcome, result.Detail = "not_tested", stopped.Error()
+	} else {
+		p.attempt(ctx, published, draft, result, change)
+	}
 	if err := p.discard(ctx, id); err != nil {
 		result.Cleanup = "failed: " + err.Error()
-		return fmt.Errorf("draft %s could not be deleted: %w — nothing was published; delete the draft in Partner Center, on the add-on's page", id, err)
+		return err
 	}
 	result.Cleanup = "the draft was deleted"
-	return nil
+	return stopped
 }
 
 // attempt changes the price in the draft and reads it back.
@@ -478,7 +495,7 @@ func (p *subscriptionProbe) discard(ctx context.Context, id string) error {
 	for range 3 {
 		status, err := p.client.submissionStatus(ctx, p.scope(), id)
 		if err == nil && status.Status != microsoftPendingCommit {
-			return fmt.Errorf("it is now %s, so somebody else sent it off", status.Status)
+			return fmt.Errorf("draft %s is now %s, so somebody else sent it off and it was left alone — check in Partner Center whether it gets published", id, status.Status)
 		}
 		if err == nil {
 			err = p.client.do(ctx, http.MethodDelete, p.scope().submissionPath(id), nil, nil, nil)
@@ -497,7 +514,7 @@ func (p *subscriptionProbe) discard(ctx context.Context, id string) error {
 			break
 		}
 	}
-	return last
+	return fmt.Errorf("draft %s could not be deleted: %w — this check published nothing; delete the draft in Partner Center, on the add-on's page", id, last)
 }
 
 // verifyUntouched reads the published version again.
@@ -558,6 +575,7 @@ type subscriptionFake struct {
 	intercept func(w http.ResponseWriter, r *http.Request, call string) bool
 	addOnType string
 	noTable   bool
+	table     string
 }
 
 const probeSubscription = `{"id":"1152921504600000300","status":"Published","fileUploadUrl":"","friendlyName":"Submission 1",
@@ -581,7 +599,7 @@ func newSubscriptionFake(t *testing.T) (*subscriptionFake, *subscriptionProbe) {
 		*v = time.Millisecond
 		t.Cleanup(func() { *v = original })
 	}
-	f := &subscriptionFake{t: t, addOnType: "Durable", published: decodeSubmission(t, probeSubscription)}
+	f := &subscriptionFake{t: t, addOnType: "Durable", table: probeTable, published: decodeSubmission(t, probeSubscription)}
 	store := newFakeStore(t)
 	store.api = f.serve
 	f.client = store.client(t, mustLoadMicrosoft(t))
@@ -612,7 +630,7 @@ func (f *subscriptionFake) serve(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusNotFound, `{"message":"no such resource"}`)
 			return
 		}
-		writeJSON(w, http.StatusOK, probeTable)
+		writeJSON(w, http.StatusOK, f.table)
 	case strings.HasSuffix(call, "/applications/"+testAppID):
 		writeJSON(w, http.StatusOK, `{"id":"`+testAppID+`","lastPublishedApplicationSubmission":{"id":"100"}}`)
 	case call == "GET ":
@@ -737,12 +755,19 @@ func TestSubscriptionProbeChoosesPrices(t *testing.T) {
 		want string
 		note string
 	}{
-		"no table and no tier": {func(f *subscriptionFake, _ *subscriptionProbe) { f.noTable = true }, "not_tested not_tested", "name one to try"},
-		"no table":             {func(f *subscriptionFake, p *subscriptionProbe) { f.noTable, p.Tier = true, "Tier2" }, "saved saved", "unproven"},
-		"a higher tier":        {func(_ *subscriptionFake, p *subscriptionProbe) { p.Tier = "Tier9" }, "not_tested not_tested", "not lower"},
-		"higher in one market": {func(_ *subscriptionFake, p *subscriptionProbe) { p.Tier = "Tier3" }, "not_tested saved", "not lower"},
-		"the same tier":        {func(_ *subscriptionFake, p *subscriptionProbe) { p.Tier = "Tier5" }, "not_tested not_tested", "not lower"},
-		"not a tier":           {func(_ *subscriptionFake, p *subscriptionProbe) { p.Tier = "2.99" }, "not_tested not_tested", "not a price tier"},
+		"no table and no tier":          {func(f *subscriptionFake, _ *subscriptionProbe) { f.noTable = true }, "not_tested not_tested", "name one to try"},
+		"no table":                      {func(f *subscriptionFake, p *subscriptionProbe) { f.noTable, p.Tier = true, "Tier2" }, "saved saved", "unproven"},
+		"a higher tier":                 {func(_ *subscriptionFake, p *subscriptionProbe) { p.Tier = "Tier9" }, "not_tested not_tested", "not lower"},
+		"higher in one market":          {func(_ *subscriptionFake, p *subscriptionProbe) { p.Tier = "Tier3" }, "not_tested saved", "not lower"},
+		"the same tier":                 {func(_ *subscriptionFake, p *subscriptionProbe) { p.Tier = "Tier5" }, "not_tested not_tested", "not lower"},
+		"the same tier without a table": {func(f *subscriptionFake, p *subscriptionProbe) { f.noTable, p.Tier = true, "Tier5" }, "not_tested not_tested", "not lower"},
+		"higher in Japan, unknown in the US": {func(f *subscriptionFake, p *subscriptionProbe) {
+			f.table, p.Tier = strings.Replace(probeTable, `{"US":3.99,`, `{`, 1), "Tier3"
+		}, "not_tested saved", "not lower"},
+		"lower in Japan, unknown in the US": {func(f *subscriptionFake, p *subscriptionProbe) {
+			f.table, p.Tier = strings.Replace(probeTable, `{"US":1.99,`, `{`, 1), "Tier2"
+		}, "saved saved", "unproven"},
+		"not a tier": {func(_ *subscriptionFake, p *subscriptionProbe) { p.Tier = "2.99" }, "not_tested not_tested", "not a price tier"},
 		"current pricing": {func(f *subscriptionFake, p *subscriptionProbe) {
 			jsonObject(f.published["pricing"])["priceId"], p.Tier = "Base", "Tier2"
 		}, "saved not_tested", "unproven"},
@@ -826,6 +851,25 @@ func TestSubscriptionProbeCleansUp(t *testing.T) {
 			t.Errorf("error = %v, drafts = %d, left = %v", err, f.drafts, f.draft)
 		}
 	})
+	t.Run("after the caller gave up while the draft was created", func(t *testing.T) {
+		f, p := newSubscriptionFake(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		f.intercept = func(_ http.ResponseWriter, r *http.Request, _ string) bool {
+			if r.Method == http.MethodPost {
+				cancel()
+				// Long enough for a request that follows ctx to break off.
+				time.Sleep(50 * time.Millisecond)
+			}
+			return false
+		}
+		err := p.run(ctx)
+		if !errors.Is(err, context.Canceled) || f.draft != nil || len(f.calls) != 2 || !strings.HasPrefix(f.calls[1], "DELETE") {
+			t.Errorf("error = %v, calls = %v, left = %v", err, f.calls, f.draft)
+		}
+		if first := p.report.Cases[0]; first.Outcome != "not_tested" || first.Cleanup != "the draft was deleted" {
+			t.Errorf("case = %+v", first)
+		}
+	})
 	t.Run("a draft that stays stops the check", func(t *testing.T) {
 		f, p := newSubscriptionFake(t)
 		f.intercept = func(w http.ResponseWriter, r *http.Request, _ string) bool {
@@ -865,7 +909,7 @@ func TestSubscriptionProbeCleansUp(t *testing.T) {
 			return false
 		}
 		err := p.run(t.Context())
-		if err == nil || !strings.Contains(err.Error(), "somebody else") || slices.ContainsFunc(f.calls, func(c string) bool { return strings.HasPrefix(c, "DELETE") }) {
+		if err == nil || !strings.Contains(err.Error(), "is now CommitStarted") || strings.Contains(err.Error(), "nothing") || slices.ContainsFunc(f.calls, func(c string) bool { return strings.HasPrefix(c, "DELETE") }) {
 			t.Errorf("error = %v, calls = %v", err, f.calls)
 		}
 	})
