@@ -27,6 +27,7 @@ type microsoftEdits struct {
 	Trailers    []microsoftTrailerItem `json:"trailers,omitempty"`
 	// Packages, when set, is the complete new set of packages.
 	Packages *microsoftPackagesEdit `json:"packages,omitempty"`
+	Prices   *microsoftPriceEdit    `json:"prices,omitempty"`
 }
 
 type microsoftListingEdit struct {
@@ -143,6 +144,11 @@ func (e *microsoftEdits) apply(sub microsoftSubmission) error {
 	}
 	if err := e.applyMarkets(sub); err != nil {
 		return err
+	}
+	if e.Prices != nil {
+		if err := e.Prices.apply(sub); err != nil {
+			return err
+		}
 	}
 	if e.SetTrailers {
 		if err := e.applyTrailers(sub); err != nil {
@@ -495,6 +501,9 @@ func (e *microsoftEdits) describeEdits(schema *microsoftSchema, before, after mi
 	}
 	if len(e.IncludeMarkets) > 0 {
 		out = append(out, "start selling, at the base price, in: "+strings.Join(e.IncludeMarkets, ", "))
+	}
+	if e.Prices != nil {
+		out = append(out, e.Prices.describe(before)...)
 	}
 	if e.SetTrailers {
 		out = append(out, e.describeTrailers(jsonList(before["trailers"]))...)

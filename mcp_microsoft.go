@@ -51,6 +51,9 @@ func registerMicrosoftTools(ctx context.Context, reg *toolRegistrar) error {
 	addTool(reg, client, "update_listing",
 		"Change one locale's listing text. Fields left out keep their published value; name a field in clear to empty it. Returns a preview and a confirm token; confirming sends a new submission to certification.",
 		runMicrosoftUpdateListing)
+	addTool(reg, client, "update_pricing",
+		"Change the price tier of a packaged app: the base price, prices of single markets, or both. Take price IDs from price_tiers. Returns a preview with the old and new amounts and a confirm token; confirming sends a new submission to certification. Add-ons are not supported.",
+		runMicrosoftUpdatePricing)
 	addTool(reg, client, "sync_listing",
 		"Reconcile a local metadata directory with the published listings of several locales in one submission. Returns a preview and a confirm token; confirming sends it to certification.",
 		runMicrosoftSyncListing)

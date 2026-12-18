@@ -143,12 +143,14 @@ are missing, so a setup that only uses Google Play needs no changes.
 | `rollout microsoft flights delete` | `microsoft_delete_flight` | delete a flight |
 | `rollout microsoft addons` | `microsoft_addons` | add-ons with their Store IDs, app, type and submissions |
 | `rollout microsoft pricing` | `microsoft_pricing` | published price of an app or add-on, and the markets that differ |
+| `rollout microsoft pricing set` | `microsoft_update_pricing` | change the price of an app |
 | `rollout microsoft pricing tiers` | `microsoft_price_tiers` | price tiers an app can have, with amounts by market |
 | `rollout microsoft submission status` | `microsoft_submission_status` | whether a submission is in certification, rejected or live, and why |
 
 These use the
 [submission API for packaged (MSIX) apps](https://learn.microsoft.com/en-us/windows/uwp/monetize/manage-app-submissions).
-Prices can be read but not changed yet. See [Prices and add-ons](#prices-and-add-ons).
+The price of an app can be changed, that of an add-on only read. See
+[Prices and add-ons](#prices-and-add-ons).
 
 Every command about one app takes `--app` with the Store ID that `rollout
 microsoft apps` shows. There is no default app.
@@ -454,7 +456,33 @@ first submission, so start one in Partner Center to see the tiers.
 This is the published price. A submission in progress is mentioned and not mixed
 in. Reading never creates a draft.
 
-What the API leaves out:
+### Changing the price of an app
+
+```bash
+rollout microsoft pricing tiers --app 9NBLGGH4R315 --market US,DE --format table
+rollout microsoft pricing set --app 9NBLGGH4R315 --base Tier1052
+rollout microsoft pricing set --app 9NBLGGH4R315 --market DE=Tier1042,JP=Tier1032
+rollout microsoft pricing set --app 9NBLGGH4R315 --follow-base DE
+```
+
+A new base price applies in every market that has no price of its own. The
+preview names each market whose price changes, with the old and new amounts from
+Microsoft's price table. Markets you do not name keep their setting. Confirming
+sends a submission to certification, as for any other change. It is refused when
+the published price or the price table changed since the preview.
+
+- Making the app free anywhere takes two confirmations: customers who get it for
+  free keep it.
+- A market where the app is not sold has no price to change. Start selling there
+  first with `details set --include-market`.
+- An app priced with Partner Center's current pricing is refused, like every other
+  change to it.
+- Look in Partner Center for sales and scheduled price changes first. The API does
+  not show them, and may refuse the submission because of them.
+- **Add-ons cannot be changed.** The API does not return the free-form market
+  prices that an add-on may have, so an update could erase them without a trace.
+
+### What the API leaves out
 
 - **Prices set with Partner Center's current pricing.** Their base price comes
   back as `Base`, which `pricing` reports as `unknown`.
@@ -666,7 +694,7 @@ them.
 | Packages | yes, uploaded from your computer | yes, hosted by you |
 | Gradual rollouts | yes | not offered by the Store |
 | Package flights | yes | not offered by the Store |
-| Prices | read only | shown by `exe details` |
+| Prices | yes, as price tiers | shown by `exe details` |
 | Add-ons | listed, with their prices | not in the API |
 
 ## What the API cannot change

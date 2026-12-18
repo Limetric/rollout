@@ -120,8 +120,10 @@ func (c *MicrosoftClient) previewMicrosoftWrite(tool, heading string, base *micr
 		ScopedDelete: scopedDelete,
 		// Taking away a lot of media needs two confirmations whichever command
 		// does it: the Store may hold the only copy. So do packages that reach
-		// every customer at once, because nothing takes them back.
-		RequiresDouble:  edits.dropsMedia(base.sub) || edits.Packages.reachesEveryone() || edits.Packages.withdraws(base) > 1,
+		// every customer at once, because nothing takes them back, and an app that
+		// becomes free.
+		RequiresDouble: edits.dropsMedia(base.sub) || edits.Packages.reachesEveryone() || edits.Packages.withdraws(base) > 1 ||
+			edits.Prices.makesFree(),
 		RolloutFraction: edits.Packages.fraction(),
 	})
 	if err != nil {
@@ -179,6 +181,9 @@ func (c *MicrosoftClient) applySubmission(ctx context.Context, payload microsoft
 		return nil, fmt.Errorf("%w%s", err, microsoftStale)
 	}
 	if err := base.accepts(payload.Edits); err != nil {
+		return nil, err
+	}
+	if err := c.checkPrices(ctx, base, payload.Edits.Prices); err != nil {
 		return nil, err
 	}
 

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -259,6 +260,112 @@ func runMicrosoftPriceTiers(ctx context.Context, c *MicrosoftClient, args Micros
 	return out, nil
 }
 
+// MicrosoftUpdatePricingArgs changes the price of an app.
+type MicrosoftUpdatePricingArgs struct {
+	AppID       string            `json:"app_id" jsonschema:"the Store ID of the app, such as 9NBLGGH4R315"`
+	BasePriceID string            `json:"base_price_id,omitempty" jsonschema:"the new price in every market without an own one, as price_tiers lists it; omit to keep it"`
+	Markets     map[string]string `json:"market_price_ids,omitempty" jsonschema:"the new price ID by two-letter market code; markets left out keep their setting"`
+	FollowBase  []string          `json:"follow_base,omitempty" jsonschema:"markets that give up their own price and follow the base price again"`
+	Confirm     string            `json:"confirm,omitempty" jsonschema:"a confirm token returned by a previous preview call; omit to preview"`
+}
+
+// priceEdit resolves the arguments.
+func (a MicrosoftUpdatePricingArgs) priceEdit() (*microsoftPriceEdit, error) {
+	edit := &microsoftPriceEdit{Markets: map[string]string{}}
+	var err error
+	if a.BasePriceID != "" {
+		if edit.Base, err = cleanPriceID(a.BasePriceID); err != nil {
+			return nil, err
+		}
+	}
+	for market, id := range a.Markets {
+		code, err := cleanMarkets([]string{market})
+		if err != nil {
+			return nil, err
+		}
+		if _, twice := edit.Markets[code[0]]; twice {
+			return nil, fmt.Errorf("market %s is named twice", code[0])
+		}
+		if edit.Markets[code[0]], err = cleanPriceID(id); err != nil {
+			return nil, fmt.Errorf("market %s: %w", code[0], err)
+		}
+	}
+	follow, err := cleanMarkets(a.FollowBase)
+	if err != nil {
+		return nil, err
+	}
+	for _, market := range follow {
+		if _, priced := edit.Markets[market]; priced {
+			return nil, fmt.Errorf("market %s cannot both get a price and follow the base price", market)
+		}
+		edit.Markets[market] = ""
+	}
+	if edit.Base == "" && len(edit.Markets) == 0 {
+		return nil, errors.New("nothing to change — pass a base price, the price of a market, or a market that is to follow the base price")
+	}
+	return edit, nil
+}
+
+// cleanPriceID settles the spelling of a price ID. Whether the app can have it
+// is for the price table to say.
+func cleanPriceID(id string) (string, error) {
+	id = strings.TrimSpace(id)
+	if strings.EqualFold(id, "free") {
+		return "Free", nil
+	}
+	if len(id) > 4 && strings.EqualFold(id[:4], "tier") {
+		id = "Tier" + id[4:]
+	}
+	if !microsoftTierPattern.MatchString(id) {
+		return "", fmt.Errorf("%q is not a price ID such as Tier1012 or Free — `rollout microsoft pricing tiers` lists them with their amounts", id)
+	}
+	return id, nil
+}
+
+func runMicrosoftUpdatePricing(ctx context.Context, c *MicrosoftClient, args MicrosoftUpdatePricingArgs) (WriteResult, error) {
+	const tool = "update_pricing"
+	if args.Confirm != "" {
+		return applyConfirmed(ctx, c, tool, args.Confirm)
+	}
+	scope, err := resolveMicrosoftScope(args.AppID, "")
+	if err != nil {
+		return WriteResult{}, err
+	}
+	edit, err := args.priceEdit()
+	if err != nil {
+		return WriteResult{}, err
+	}
+	base, err := c.writableBase(ctx, scope)
+	if err != nil {
+		return WriteResult{}, toolError(tool, err)
+	}
+	if edit.Changes, err = c.planPrices(ctx, base, edit); err != nil {
+		return WriteResult{}, toolError(tool, err)
+	}
+	warnings := []string{"the API does not show free-form prices, scheduled price changes or sales that were set in Partner Center — check there that the app has none"}
+	if edit.makesFree() {
+		warnings = append(warnings, "customers who get the app while it is free keep it")
+	}
+	return c.previewMicrosoftWrite(tool, "Change the price", base, microsoftEdits{Prices: edit}, warnings, false)
+}
+
+// parseMarketPrices reads MARKET=PRICE pairs.
+func parseMarketPrices(pairs []string) (map[string]string, error) {
+	out := map[string]string{}
+	for _, pair := range pairs {
+		market, id, ok := strings.Cut(pair, "=")
+		market = strings.ToUpper(strings.TrimSpace(market))
+		if !ok {
+			return nil, fmt.Errorf("%q is not a market and a price, such as DE=Tier1012", pair)
+		}
+		if _, twice := out[market]; twice {
+			return nil, fmt.Errorf("market %s is named twice", market)
+		}
+		out[market] = id
+	}
+	return out, nil
+}
+
 // --- CLI front-end ---
 
 var (
@@ -266,6 +373,8 @@ var (
 	microsoftPricingFormat    string
 	microsoftPriceTiersArgs   MicrosoftPriceTiersArgs
 	microsoftPriceTiersFormat string
+	microsoftSetPricingArgs   MicrosoftUpdatePricingArgs
+	microsoftSetMarketPrices  []string
 )
 
 var microsoftPricingCmd = &cobra.Command{
@@ -294,6 +403,32 @@ var microsoftPriceTiersCmd = &cobra.Command{
 	},
 }
 
+var microsoftSetPricingCmd = &cobra.Command{
+	Use:   "set",
+	Short: "Change the price of an app (previews first; --confirm to apply)",
+	Long: `Preview a new price for a packaged app. Prices are tiers, which
+"rollout microsoft pricing tiers" lists with their amounts.
+
+A new base price applies in every market without a price of its own. Markets that
+are not named keep their setting. Add-ons can only be priced in Partner Center.`,
+	Example: `  rollout microsoft pricing set --app 9NBLGGH4R315 --base Tier1052
+  rollout microsoft pricing set --app 9NBLGGH4R315 --market DE=Tier1042,JP=Tier1032
+  rollout microsoft pricing set --app 9NBLGGH4R315 --follow-base DE`,
+	Annotations: mcpTool("update_pricing"),
+	Args:        cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		if err := refuseEmptyFlags(cmd); err != nil {
+			return err
+		}
+		args := microsoftSetPricingArgs
+		var err error
+		if args.Markets, err = parseMarketPrices(microsoftSetMarketPrices); err != nil {
+			return err
+		}
+		return runMicrosoftWrite(cmd, args, runMicrosoftUpdatePricing)
+	},
+}
+
 func init() {
 	addMicrosoftAppFlag(microsoftPricingCmd, &microsoftPricingArgs.AppID)
 	f := microsoftPricingCmd.Flags()
@@ -306,4 +441,12 @@ func init() {
 	microsoftPriceTiersCmd.Flags().StringSliceVar(&microsoftPriceTiersArgs.Markets, "market", nil, "markets to show amounts for, such as US,DE")
 	addFormatFlag(microsoftPriceTiersCmd, &microsoftPriceTiersFormat)
 	microsoftPricingCmd.AddCommand(microsoftPriceTiersCmd)
+
+	addMicrosoftAppFlag(microsoftSetPricingCmd, &microsoftSetPricingArgs.AppID)
+	f = microsoftSetPricingCmd.Flags()
+	f.StringVar(&microsoftSetPricingArgs.BasePriceID, "base", "", "new base price, such as Tier1052 or Free")
+	f.StringSliceVar(&microsoftSetMarketPrices, "market", nil, "new price of a market, such as DE=Tier1042")
+	f.StringSliceVar(&microsoftSetPricingArgs.FollowBase, "follow-base", nil, "markets that follow the base price again")
+	addConfirmFlag(microsoftSetPricingCmd, &microsoftSetPricingArgs.Confirm)
+	microsoftPricingCmd.AddCommand(microsoftSetPricingCmd)
 }
