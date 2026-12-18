@@ -322,6 +322,20 @@ func (p *subscriptionProbe) followers(table *microsoftPriceTable, prices microso
 // The table has to show that it is lower in every market that it applies to. A
 // named price may go untested for that, because it never leaves a draft.
 func (p *subscriptionProbe) lowerTier(table *microsoftPriceTable, source string, before microsoftPrices, markets []string) (tier, decrease string, err error) {
+	current := []string{before.Base}
+	if len(markets) > 0 {
+		current = nil
+		for _, market := range markets {
+			id, _ := before.in(market)
+			current = append(current, id)
+		}
+	}
+	if slices.Contains(current, microsoftNotAvailable) {
+		return "", "", errors.New("the add-on is not sold in every affected market, so there is no price to lower there")
+	}
+	if slices.Contains(current, "Free") {
+		return "", "", errors.New("the add-on is already free in an affected market")
+	}
 	amounts := map[string]map[string]float64{}
 	if table != nil {
 		for _, t := range table.Tiers {
@@ -767,6 +781,18 @@ func TestSubscriptionProbeChoosesPrices(t *testing.T) {
 		"lower in Japan, unknown in the US": {func(f *subscriptionFake, p *subscriptionProbe) {
 			f.table, p.Tier = strings.Replace(probeTable, `{"US":1.99,`, `{`, 1), "Tier2"
 		}, "saved saved", "unproven"},
+		"not sold where it would be tried": {func(f *subscriptionFake, p *subscriptionProbe) {
+			jsonObject(f.published["pricing"])["marketSpecificPricings"], p.Tier = map[string]any{"US": "NotAvailable"}, "Tier2"
+		}, "saved not_tested", "lower in every"},
+		"not sold by default": {func(f *subscriptionFake, p *subscriptionProbe) {
+			jsonObject(f.published["pricing"])["priceId"], p.Tier = "NotAvailable", "Tier2"
+		}, "not_tested not_tested", "no price to lower"},
+		"not sold by default, without a table": {func(f *subscriptionFake, p *subscriptionProbe) {
+			f.noTable, jsonObject(f.published["pricing"])["priceId"], p.Tier = true, "NotAvailable", "Tier2"
+		}, "not_tested not_tested", "no price to lower"},
+		"free, without a table": {func(f *subscriptionFake, p *subscriptionProbe) {
+			f.noTable, jsonObject(f.published["pricing"])["priceId"], p.Tier = true, "Free", "Tier2"
+		}, "not_tested not_tested", "already free"},
 		"not a tier": {func(_ *subscriptionFake, p *subscriptionProbe) { p.Tier = "2.99" }, "not_tested not_tested", "not a price tier"},
 		"current pricing": {func(f *subscriptionFake, p *subscriptionProbe) {
 			jsonObject(f.published["pricing"])["priceId"], p.Tier = "Base", "Tier2"
