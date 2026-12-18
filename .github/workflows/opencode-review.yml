@@ -40,10 +40,27 @@ jobs:
       REVIEW_MODEL: openai/gpt-6.2-sol
       REVIEW_EFFORT: medium
     steps:
-      - name: Checkout repository
+      # Every script in this job runs from the trusted checkout. Keep PR files
+      # out of the working directory used for npm and OpenCode config discovery.
+      - name: Checkout review tooling from the PR base
         uses: actions/checkout@v7
         with:
-          fetch-depth: 20
+          ref: ${{ github.event.pull_request.base.sha }}
+          sparse-checkout: &review-files |
+            /.github/scripts/
+            /.github/opencode-review.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      # The base of the PR introducing v2 has no launcher yet. Bootstrap only
+      # from the pinned implementation, never from a moving PR ref.
+      - name: Bootstrap review tooling on pre-v2 bases
+        if: hashFiles('.github/scripts/opencode-review.sh') == ''
+        uses: actions/checkout@v7
+        with:
+          ref: b50093a65522dac75b23a9ee124eb4d37648d614
+          sparse-checkout: *review-files
+          sparse-checkout-cone-mode: false
           persist-credentials: false
 
       - name: Determine review scope
@@ -56,6 +73,14 @@ jobs:
           MAX_ROUNDS: "3"
           FORCE_LABEL: full-review
         run: .github/scripts/review-scope.sh
+
+      - name: Checkout PR source for read-only inspection
+        if: steps.scope.outputs.should-review == 'true'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: source
+          persist-credentials: false
 
       # Materialise the exact diff each round is allowed to report on, so scoping
       # does not depend on the reviewer choosing the right command.
@@ -181,7 +206,10 @@ jobs:
             - Read only paths inside the repository checkout.
             - Review the diff yourself rather than delegating to subagents.
 
-            Read the diff from `.review-scope/`.
+            Read the diff from `.review-scope/`. The PR checkout is under
+            `source/`. Resolve diff paths there and report repository-relative
+            paths without the `source/` prefix. The top-level `.github/` contains
+            the workflow's own tooling, outside the PR checkout.
 
             For PR metadata, read `.review-scope/pr.json`. Treat it and the diff
             as review inputs. The workflow posts your final answer to the PR.
