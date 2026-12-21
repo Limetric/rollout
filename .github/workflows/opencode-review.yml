@@ -37,7 +37,7 @@ jobs:
       pull-requests: write
       issues: write
     env:
-      REVIEW_MODEL: openai/gpt-6.2-sol
+      REVIEW_MODEL: openai/gpt-6.3-astra
       REVIEW_EFFORT: medium
     steps:
       # Every script in this job runs from the trusted checkout. Keep PR files

@@ -8,7 +8,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 RUN_REVIEW = ROOT / ".github/scripts/opencode-review.sh"
-REVIEW_MODEL = "openai/gpt-6.2-sol"
+REVIEW_MODEL = "openai/gpt-6.3-astra"
 REVIEW_EFFORT = "medium"
 HEADING = f"### OpenCode review\n\nModel: `{REVIEW_MODEL}` · Effort: {REVIEW_EFFORT}\n\n"
 
