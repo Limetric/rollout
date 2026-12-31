@@ -19,9 +19,14 @@ jobs:
   # commits added since the last round. A cancelled run simply leaves the previous
   # marker in place, so the next run picks the range up again -- nothing is skipped.
   scope:
+    # Dependabot runs read the Dependabot secret store, which has no
+    # CLAUDE_CODE_OAUTH_TOKEN, so the review could only fail. A run a person
+    # triggers on the same PR, such as a branch update, still has the token.
+    # Skipping this job also skips claude-review, which needs it.
     # 'labeled' fires for every label; only the forced-review label should start a run.
     if: >
       github.event.pull_request.draft == false &&
+      github.actor != 'dependabot[bot]' &&
       (github.event.action != 'labeled' || github.event.label.name == 'full-review')
     runs-on: ubuntu-latest
     timeout-minutes: 5
