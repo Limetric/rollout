@@ -122,6 +122,13 @@ func (e *editSession) delete(ctx context.Context) error {
 // cancelled context, and cleaning up with the same cancelled context would skip
 // the cleanup exactly when it is needed.
 func (c *Client) withEdit(ctx context.Context, pkg string, commit bool, opts commitOptions, fn func(*editSession) error) (editID string, err error) {
+	// Even a read starts a new edit. Serialize insert through commit or
+	// cleanup across Rollout processes sharing the edit lock directory.
+	lock, err := acquirePlayLock(ctx, "edit", pkg, "")
+	if err != nil {
+		return "", err
+	}
+	defer lock.Close()
 	e, err := c.openEdit(ctx, pkg)
 	if err != nil {
 		return "", err

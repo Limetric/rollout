@@ -37,11 +37,12 @@ You (or the agent) apply it on purpose, or it expires.
 
 | Platform | Setup guide | Surface |
 | --- | --- | --- |
-| Google Play | [`docs/play.md`](docs/play.md) | 68 tools — tracks, releases, listings, in-app products and subscriptions, reviews, Android vitals, and the CSV report exports |
+| Google Play | [`docs/play.md`](docs/play.md) | 83 tools — tracks, releases, listings, in-app products and subscriptions, reviews, Android vitals, and the CSV report exports |
+| Microsoft Store | [`docs/microsoft.md`](docs/microsoft.md) | Listings, images, properties, packages and submission status of packaged (MSIX) apps and of MSI and EXE apps, plus trailers, gradual rollouts, package flights, prices, and reading add-ons for packaged ones |
 
-The platform registry exists so a second store (App Store Connect is the
-obvious one) is a new file rather than an edit to the shared auth, config, and
-safety plumbing.
+Each store is set up on its own and you only need the ones you use. Another
+store (App Store Connect is the obvious next one) is a set of new files rather
+than an edit to the shared auth, config, and safety plumbing.
 
 ## Install
 
@@ -107,7 +108,8 @@ binary and pass credentials through the environment, no config file needed:
 
 A platform whose credentials don't resolve is skipped with a note on stderr
 rather than taking the whole server down, so an unconfigured second store
-never blocks the first.
+never blocks the first. Microsoft Store tools use the `microsoft_` prefix and
+[`MICROSOFT_*` variables](docs/microsoft.md#manual-setup-ci).
 
 ### As a Claude Code plugin
 
@@ -182,6 +184,28 @@ offers and no history of a published base plan.
 Cancelling a pre-order offer also requires
 two confirmations because Play cancels all associated pending orders.
 
+[Create a one-time product](docs/play.md#creating-a-one-time-product)
+with localized listings, purchase options and local prices in one request.
+Activate options separately after reviewing the new product.
+
+Update [a one-time product](docs/play.md#one-time-product-metadata) or
+[a subscription](docs/play.md#subscription-metadata) to change localized
+listings, tax and compliance settings or payment restrictions. One-time
+product tags also reach purchase options and offers in the billing library.
+
+[Create or update a purchase option](docs/play.md#creating-and-updating-purchase-options)
+to configure buy or rental terms. New options require separate activation.
+Use [purchase option regions](docs/play.md#purchase-option-regions) to
+set availability and prices for one buy or rent option.
+[Create or update a base plan](docs/play.md#creating-and-updating-base-plans)
+to configure auto-renewing, prepaid or installment terms on an existing
+subscription. Activate new plans separately.
+Use [base plan regions](docs/play.md#base-plan-regions) to control new
+signups and set prices for current and future markets.
+Changing a base plan's catalogue prices leaves existing subscribers on
+their legacy prices. [Migrating legacy renewal prices](docs/play.md#migrating-legacy-renewal-prices)
+requires two confirmations and triggers subscriber notifications from Play.
+
 Guard rails are optional and off by default — a production lock, a rollout
 percentage ceiling, a blocked-operations list — and they're re-checked at
 confirm time, not just when the preview is issued. See
@@ -202,6 +226,9 @@ A service-account JSON key skips the token store entirely and wins when both
 credential modes are configured — it's what CI and Google's own docs
 recommend for the Publisher API.
 
+`rollout login microsoft` keeps the application's client secret in the same
+store. CI passes it as `MICROSOFT_CLIENT_SECRET` instead.
+
 ### Defaults and output
 
 ```bash
@@ -219,6 +246,7 @@ audit` stay byte-identical either way. Override with `--color always|never|auto`
 ## Documentation
 
 - [`docs/play.md`](docs/play.md) — setup, tool coverage, release semantics, troubleshooting
+- [`docs/microsoft.md`](docs/microsoft.md) — Microsoft Store setup, tool coverage, troubleshooting
 - [`docs/reporting.md`](docs/reporting.md) — vitals metric sets, dimensions, thresholds
 - [`docs/reports.md`](docs/reports.md) — the CSV report exports: installs, ratings, financials
 - [`docs/name-map.md`](docs/name-map.md) — CLI ↔ MCP name map

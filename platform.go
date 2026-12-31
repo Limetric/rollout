@@ -14,7 +14,7 @@ import (
 // own health checks.
 //
 // Everything store-specific hangs off this struct. Adding a platform (App Store
-// Connect is the obvious next one) means adding a Platform value plus its
+// Connect is an obvious next one) means adding a Platform value plus its
 // tool_*.go files — the shared config, auth, doctor, login, and MCP plumbing
 // never learns the platform's name.
 type Platform struct {
@@ -143,5 +143,5 @@ func (p *Platform) configCommand() *cobra.Command {
 var loginCmd = &cobra.Command{
 	Use:   "login",
 	Short: "Sign in to an app store and save credentials",
-	Long:  "Sign in to one app store. Each platform has its own credentials and\nprerequisites, so pick the one you want:\n\n  rollout login play",
+	Long:  "Sign in to one app store. Each platform has its own credentials and\nprerequisites, so pick the one you want:\n\n  rollout login play\n  rollout login microsoft",
 }

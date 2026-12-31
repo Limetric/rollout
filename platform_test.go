@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -55,8 +56,13 @@ func TestPlatformsAreRegistered(t *testing.T) {
 	if len(platforms()) == 0 {
 		t.Fatal("no platforms registered")
 	}
-	if _, err := lookupPlatform(playPlatformName); err != nil {
-		t.Errorf("play should be registered: %v", err)
+	for name, want := range map[string]*Platform{
+		playPlatformName:      playPlatform,
+		microsoftPlatformName: microsoftPlatform,
+	} {
+		if got, err := lookupPlatform(name); err != nil || got != want {
+			t.Errorf("%s should be registered: %v", name, err)
+		}
 	}
 }
 
@@ -126,8 +132,15 @@ func TestPlayCommandsMatchRegistration(t *testing.T) {
 // platform that stages writes has to be able to apply them, and the routing is
 // by name, so a missing hook only shows up when a user confirms a token.
 func TestPlatformWriteToolsCanConfirm(t *testing.T) {
+	var confirms func(cmd *cobra.Command) bool
+	confirms = func(cmd *cobra.Command) bool {
+		return cmd.Flags().Lookup("confirm") != nil || slices.ContainsFunc(cmd.Commands(), confirms)
+	}
+	if !slices.ContainsFunc(playPlatform.Commands, confirms) {
+		t.Fatal("no Play command takes --confirm — the walk is broken")
+	}
 	for _, p := range platforms() {
-		if p.NewApplier == nil {
+		if p.NewApplier == nil && slices.ContainsFunc(p.Commands, confirms) {
 			t.Errorf("platform %q cannot apply a confirmed write — `rollout confirm` would fail on its tokens", p.Name)
 		}
 	}

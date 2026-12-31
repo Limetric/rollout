@@ -13,6 +13,15 @@ Everything `rollout` does with Google Play, and what you need to set up first.
 - [CSV report exports](#csv-report-exports)
 - [Release semantics](#release-semantics)
 - [Monetization semantics](#monetization-semantics)
+  - [Creating a one-time product](#creating-a-one-time-product)
+  - [One-time product metadata](#one-time-product-metadata)
+  - [Creating and updating purchase options](#creating-and-updating-purchase-options)
+  - [Purchase option regions](#purchase-option-regions)
+  - [Creating and editing one-time product offers](#creating-and-editing-one-time-product-offers)
+  - [Subscription metadata](#subscription-metadata)
+  - [Creating and updating base plans](#creating-and-updating-base-plans)
+  - [Base plan regions](#base-plan-regions)
+  - [Migrating legacy renewal prices](#migrating-legacy-renewal-prices)
 - [Guard rails](#guard-rails)
 - [Troubleshooting](#troubleshooting)
 - [Running the integration suite](#running-the-integration-suite)
@@ -181,6 +190,14 @@ rollout confirm <second-token>
 rollout play product offers --id premium --purchase-option buy --format table
 rollout play product offer get --id premium --purchase-option buy --offer sale
 
+# Create a draft discount on an existing buy option
+rollout play product offer create --id premium --purchase-option buy --offer sale --from-file sale.json
+rollout confirm <token>
+
+# Change only the US discount on that offer
+rollout play product offer update --id premium --purchase-option buy --offer sale --from-file discount.json
+rollout confirm <token>
+
 # Activate an eligible offer without changing its purchase option
 rollout play product offer set-state --id premium --purchase-option buy --offer sale --state active
 rollout confirm <token>
@@ -198,9 +215,32 @@ rollout play product offer delete --id premium --purchase-option buy --offer win
 rollout confirm <first-token>
 rollout confirm <second-token>
 
+# Create a one-time product with initial purchase options
+rollout play product create --id premium --from-file product.json
+rollout confirm <token>
+
+# Update a one-time product's listings and tags
+rollout play product update --id premium --from-file changes.json
+rollout confirm <token>
+
 # Change the buy price in India and the US, leaving rentals alone
 rollout play product set-prices --id premium --purchase-option buy \
   --price IN:INR:199 --price US:USD:4.99
+rollout confirm <token>
+
+# Create a buy option with initial regional terms
+rollout play product purchase-option create --id premium --purchase-option permanent \
+  --from-file option.json
+rollout confirm <token>
+
+# Edit a separate existing rental option
+rollout play product purchase-option update --id premium --purchase-option weekend \
+  --from-file rental.json
+rollout confirm <token>
+
+# Change availability, pricing and future markets for one purchase option
+rollout play product purchase-option set-regions --id premium --purchase-option permanent \
+  --from-file regions.json
 rollout confirm <token>
 
 # Permanently delete a one-time product and all its purchase options
@@ -208,9 +248,46 @@ rollout play product delete --id premium
 rollout confirm <first-token>
 rollout confirm <second-token>
 
+# Create a subscription with an initial draft plan
+rollout play subscription create --id pro --from-file subscription.json
+rollout confirm <token>
+
+# Update an existing subscription's listings and settings
+rollout play subscription update --id pro --from-file changes.json
+rollout confirm <token>
+
 # Change the monthly price in India and Germany
 rollout play subscription base-plan set-prices --id premium --base-plan monthly \
   --price IN:INR:199 --price DE:EUR:4.99
+rollout confirm <token>
+
+# Add a quarterly base plan to an existing subscription
+rollout play subscription base-plan create --id premium --base-plan quarterly \
+  --from-file plan.json
+rollout confirm <token>
+
+# Edit an existing monthly plan
+rollout play subscription base-plan update --id premium --base-plan monthly \
+  --from-file changes.json
+rollout confirm <token>
+
+# Change new signups and future-market defaults for one plan
+rollout play subscription base-plan set-regions --id premium --base-plan monthly \
+  --from-file regions.json
+rollout confirm <token>
+
+# Separately migrate selected legacy subscribers to current renewal prices
+rollout play subscription base-plan migrate-prices --id premium --base-plan monthly \
+  --from-file migrations.json
+rollout confirm <first-token>
+rollout confirm <second-token>
+
+# Create a draft trial on a monthly auto-renewing plan
+rollout play subscription offer create --id premium --base-plan monthly --offer trial --from-file trial.json
+rollout confirm <token>
+
+# Replace the trial's tags without changing its prices
+rollout play subscription offer update --id premium --base-plan monthly --offer trial --from-file tags.json
 rollout confirm <token>
 
 # Permanently delete one draft subscription offer
@@ -363,22 +440,37 @@ Monetization:
 | `play_products` | In-app products: legacy managed products and one-time products, merged |
 | `play_convert_region_prices` | Quote local prices, tax amounts and other-region defaults from one source price |
 | `play_get_product` | Inspect a one-time product by ID, including all purchase options and regional prices |
+| `play_create_product` | Create a one-time product with localized listings, draft purchase options and initial regional prices |
+| `play_update_one_time_product` | Update localized listings, offer tags, tax and compliance settings and payment restrictions on a one-time product |
 | `play_delete_product` | Permanently delete a one-time product and all its purchase options (two confirmations, no offers allowed) |
 | `play_product_offers` | List offers for one buy or rent option on a one-time product |
 | `play_get_product_offer` | Inspect one offer by product, purchase option and offer ID |
+| `play_create_product_offer` | [Create a draft discount, pre-order or game reward](#creating-and-editing-one-time-product-offers) |
+| `play_update_product_offer` | [Edit a one-time product offer](#creating-and-editing-one-time-product-offers) without changing its state |
 | `play_set_product_offer_state` | Activate or deactivate one eligible offer on a one-time product |
 | `play_cancel_product_offer` | Cancel an active pre-order before release and all associated pending orders (two confirmations) |
 | `play_delete_product_offer` | Permanently delete one draft offer from a buy or rent option (two confirmations) |
 | `play_subscriptions` | Subscriptions with their base plans and offers inlined |
 | `play_subscription` | One subscription in detail |
+| `play_create_subscription` | Create one subscription with optional draft base plans |
+| `play_update_subscription` | Update localized listings, tax and compliance settings and payment restrictions on one subscription |
 | `play_delete_subscription` | Delete a subscription that has never had a published base plan (two confirmations, no offers allowed) |
 | `play_update_product` | Create or update a managed product (previews per-region price deltas) |
 | `play_set_product_prices` | Preview and change regional prices for one buy or rent option on a one-time product |
+| `play_create_purchase_option` | Add a buy or rent option with initial regional terms to an existing one-time product |
+| `play_update_purchase_option` | Edit one option's buy or rental terms, tags or withdrawal rights |
+| `play_set_purchase_option_regions` | Set availability, local prices and future-market defaults for one buy or rent option |
 | `play_set_purchase_option_state` | Activate or deactivate one buy or rent option (two confirmations to deactivate) |
 | `play_delete_purchase_option` | Delete one draft purchase option (two confirmations, explicit cascade required for draft offers) |
 | `play_set_base_plan_prices` | Preview and change local prices in selected regions of one base plan |
+| `play_create_base_plan` | Add a draft auto-renewing, prepaid or installment plan with initial regional terms |
+| `play_update_base_plan` | Edit one base plan's settings, transition target or tags while preserving its state |
+| `play_set_base_plan_regions` | Set new subscriber availability, local prices and future-market defaults for one base plan |
+| `play_migrate_base_plan_prices` | Move legacy subscriber cohorts to current base plan prices in selected regions (two confirmations) |
 | `play_set_base_plan_state` | Activate or deactivate a base plan (two confirmations to deactivate) |
 | `play_delete_base_plan` | Permanently delete one draft base plan with no offers (two confirmations) |
+| `play_create_subscription_offer` | [Create a draft offer](#creating-and-editing-subscription-offers) on an auto-renewing plan |
+| `play_update_subscription_offer` | [Edit one offer](#creating-and-editing-subscription-offers) without changing its state |
 | `play_set_offer_state` | Activate or deactivate a subscription offer |
 | `play_delete_subscription_offer` | Permanently delete one draft subscription offer (two confirmations) |
 
@@ -486,8 +578,8 @@ decides what can write to it.
 | Resource | Holds | Written by |
 | --- | --- | --- |
 | `inappproducts` | Managed products (the original catalogue) | `play_update_product` |
-| `monetization.oneTimeProducts` | One-time products with purchase options and offers | `play_delete_product`, `play_set_product_prices`, `play_set_purchase_option_state`, `play_delete_purchase_option`, `play_set_product_offer_state`, `play_cancel_product_offer`, `play_delete_product_offer` |
-| `monetization.subscriptions` | Subscriptions, their base plans, and offers | `play_delete_subscription`, `play_set_base_plan_prices`, `play_set_base_plan_state`, `play_delete_base_plan`, `play_set_offer_state`, `play_delete_subscription_offer` |
+| `monetization.oneTimeProducts` | One-time products with purchase options and offers | `play_create_product`, `play_update_one_time_product`, `play_delete_product`, `play_set_product_prices`, `play_create_purchase_option`, `play_update_purchase_option`, `play_set_purchase_option_regions`, `play_set_purchase_option_state`, `play_delete_purchase_option`, `play_create_product_offer`, `play_update_product_offer`, `play_set_product_offer_state`, `play_cancel_product_offer`, `play_delete_product_offer` |
+| `monetization.subscriptions` | Subscriptions, their base plans, and offers | `play_create_subscription`, `play_update_subscription`, `play_delete_subscription`, `play_set_base_plan_prices`, `play_create_base_plan`, `play_update_base_plan`, `play_set_base_plan_regions`, `play_migrate_base_plan_prices`, `play_set_base_plan_state`, `play_delete_base_plan`, `play_create_subscription_offer`, `play_update_subscription_offer`, `play_set_offer_state`, `play_delete_subscription_offer` |
 
 `play_products` reads the first two and tags every row with its source.
 Subscriptions are deliberately absent from it: Google's guidance is that
@@ -548,7 +640,9 @@ preview if the option disappears, its kind or the regions version changes,
 or any requested price or currency changes, even one that matched at preview.
 
 Only the selected prices change. Other options, availability and defaults
-for future regions stay intact. Product deletion and changes to purchase
+for future regions stay intact. To add markets or change availability,
+use [purchase option regions](#purchase-option-regions).
+Product deletion and changes to purchase
 options, prices and offers share a lock per app and product across processes
 using one state directory, even for different options. Avoid
 concurrent edits from Play Console, external tools or a different state
@@ -730,7 +824,8 @@ Confirmation reads the subscription again and
 requires a fresh preview if a requested price changed. Other regions, other
 base plans and availability settings stay intact. New prices can take a few hours to reach
 all purchases, including prepaid top-ups by existing customers. Auto-renewing
-subscribers keep their legacy renewal prices. No price cohorts are migrated.
+subscribers keep their legacy renewal prices. Moving them to current prices
+requires a separate [migration](#migrating-legacy-renewal-prices).
 
 By default, the preview requests a price quote from Play to get the current
 regions version. It discards the quoted amounts. For an older catalog, pass
@@ -807,7 +902,7 @@ plans and offers under the subscription lock. Changes require a fresh
 preview. Rollout sends one request to delete the subscription directly to
 Play. The deletion can take time to appear.
 
-Subscription deletion shares a lock with price changes, state changes
+Subscription deletion shares a lock with price and region changes, migrations, state changes
 and base plan and offer deletions for the same app and subscription
 across processes using the same state directory.
 Avoid concurrent edits in Play Console, external tools or another state
@@ -845,6 +940,837 @@ only to report that the API will not do it — worse than its absence, because a
 agent has to call it to find that out — so there isn't one.
 `rollout play subscriptions --show-archived` still surfaces subscriptions
 archived before Play withdrew the feature.
+
+### Creating a one-time product
+
+Use `product create` for a new one-time product ID. Start the ID with a
+lowercase letter or digit and use only lowercase letters, digits, underscores
+and periods. The `android.test` prefix is reserved. For an existing product,
+use [product update](#one-time-product-metadata). The legacy managed product
+command is `product set`.
+
+This `play_create_product` request creates a product with one buy option
+priced at EUR 4.49 in Germany. For the [CLI example](#everyday-commands),
+save only the inner `product` object as `product.json`. Pass the product ID
+as `--id` and keep each `purchaseOptionId` in the file. Override the
+configured app with `--package` or `package_name`.
+
+```json
+{
+  "product_id": "premium",
+  "product": {
+    "listings": [
+      {"languageCode": "en-US", "title": "Premium", "description": "Unlock offline access"}
+    ],
+    "purchaseOptions": [
+      {
+        "purchaseOptionId": "permanent",
+        "buyOption": {"multiQuantityEnabled": false},
+        "regionalPricingAndAvailabilityConfigs": [
+          {
+            "regionCode": "DE",
+            "availability": "AVAILABLE",
+            "price": {"currencyCode": "EUR", "units": "4", "nanos": 490000000}
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+- Supply at least one listing with a unique language code, title and
+  description. Optional [product metadata](#one-time-product-metadata)
+  includes tags, tax and compliance settings and payment restrictions.
+- Include 1–100 [purchase options](#creating-and-updating-purchase-options).
+  Each needs a unique ID of up to 63 lowercase letters, digits or hyphens
+  starting with a letter or digit. Choose exactly one of `buyOption` or
+  `rentOption`. Only one buy option can be `legacyCompatible`.
+  Rollout leaves an omitted flag unset. If [older billing clients](https://developer.android.com/google/play/billing/one-time-product-multi-purchase-options-offers)
+  need access, set `"legacyCompatible": true` explicitly inside `buyOption`.
+  Confirmation reports the effective setting for each buy option.
+- Give each option explicit availability and positive local prices for
+  its initial markets. To cover future markets, include `newRegionsConfig`
+  with `AVAILABLE` and both USD and EUR prices. Options start in `DRAFT`.
+  Activation and promotional offers are separate.
+
+At preview and confirmation, Rollout requests a USD 1 quote to get Play's
+regions version and check local currencies, then checks that the product
+is missing. Only a product-specific not-found response permits creation.
+Review the app, ID, version, metadata and every option and price. Confirm
+once with `rollout confirm <token>` or call `play_create_product` with
+`{"confirm":"<token>"}`. The token stores the validated product. Preview
+again to use a revised file.
+
+**Pause external edits during creation.** Rollout repeats the checks under
+the shared product lock and stops if the product appears or the version
+changes. Play's `allowMissing` request can still update a product another
+editor creates between the final check and submission. Rollout sends one
+direct request without automatic retries. Check the returned product ID
+and option states. Changes can take time to appear. If the result is
+uncertain, inspect the product in Play before trying again.
+
+### One-time product metadata
+
+Use `product update` for an existing one-time product. Use `product set`
+for legacy managed products. For the [CLI example](#everyday-commands),
+put only the changes in `changes.json`. This example retitles an existing
+US English listing, adds a French listing, removes Canadian French and
+replaces all product tags with one tag.
+
+```json
+{
+  "listings": [
+    {"languageCode": "en-US", "title": "Premium access"},
+    {"languageCode": "fr-FR", "title": "Accès Premium", "description": "Accès hors ligne"}
+  ],
+  "removeListings": ["fr-CA"],
+  "offerTags": [{"tag": "premium"}]
+}
+```
+
+Over MCP, pass the same object as `changes` to `play_update_one_time_product`.
+This request replaces the payment restriction list. Only US purchases
+will require a payment method registered in the same country.
+
+```json
+{
+  "product_id": "premium",
+  "changes": {"restrictedPaymentCountries": {"regionCodes": ["US"]}}
+}
+```
+
+- **Listings** merge by `languageCode`. New locales require both title
+  and description. List each locale once, either in `listings` or in
+  `removeListings`. Keep at least one valid listing.
+- **Tags and payment restrictions** replace their entire lists. Use
+  `"offerTags": []` or `"restrictedPaymentCountries": {"regionCodes": []}`
+  to clear them. The billing library also returns product tags on the
+  product's purchase options and offers. Review the full set before confirming.
+- **Tax and compliance** changes go under `taxAndComplianceSettings`.
+  Rollout merges `regionalTaxConfigs` and `regionalProductAgeRatingInfos`
+  by `regionCode`. Age ratings currently support only the US. Regional
+  tax fields include `taxTier`, `eligibleForStreamingServiceTaxRate` and
+  `streamingTaxType`. You can also set `productTaxCategoryCode` and
+  `isTokenizedDigitalAsset`. Omitted fields keep their values. An explicit
+  `false` changes the setting.
+
+Override the configured app with `--package` or `package_name`. Review the
+app, product, regions version and each change. Rollout stages the validated
+content and pins the product's regions version from Play. To use a revised
+file, preview again. Confirm once with `rollout confirm <token>` or call
+the same MCP tool with `{"confirm":"<token>"}`.
+
+Rollout rereads the product under the shared product lock. Changes to
+targeted values or the regions version require a new preview. Rollout
+preserves unrelated edits, purchase options and offers. Pause external
+edits during the final read and write. Rollout submits only changed fields
+directly to Play without automatic retries. Changes can take time to appear.
+If Play omits cleared tags or payment restrictions from the response,
+Rollout reads the product again to verify all requested changes. If the
+result is uncertain, check Play before trying again.
+
+### Creating and updating purchase options
+
+Use `product purchase-option create` for an unused option ID on an existing
+one-time product. Use `product purchase-option update` for an existing option.
+Supply both IDs as arguments. The [CLI examples](#everyday-commands) read
+only the contents of `changes` from each file. Override the configured app
+with `--package` or `package_name`.
+
+For example, save this as `option.json` to create a buy option in Germany.
+Over MCP, call `play_create_purchase_option` with `product_id` set to
+`premium`, `purchase_option_id` set to `permanent` and this object as `changes`.
+
+```json
+{
+  "buyOption": {"multiQuantityEnabled": true, "legacyCompatible": false},
+  "offerTags": [{"tag": "permanent"}],
+  "regionalPricingAndAvailabilityConfigs": [
+    {
+      "regionCode": "DE",
+      "availability": "AVAILABLE",
+      "price": {"currencyCode": "EUR", "units": "4", "nanos": 490000000}
+    }
+  ]
+}
+```
+
+Include exactly one of `buyOption` or `rentOption` and initial regional
+availability and local prices. Rollout uses a USD 1 Play quote to verify
+currencies and keeps the prices you supplied. The parent product supplies
+the regions version. A new option starts in `DRAFT` even with `AVAILABLE`.
+Use `product purchase-option set-state` to activate it separately.
+
+Reserve `AVAILABLE_IF_RELEASED` for buy options with planned pre-orders.
+`NO_LONGER_AVAILABLE` cannot be an initial setting. To include future
+markets, supply `newRegionsConfig` with `availability` set to `AVAILABLE`
+and both `usdPrice` and `eurPrice`.
+
+This `play_update_purchase_option` request clears the consumption time limit
+on an existing rental and replaces its tags. For the CLI, save only the
+inner `changes` object as `rental.json`.
+
+```json
+{
+  "product_id": "premium",
+  "purchase_option_id": "weekend",
+  "changes": {
+    "rentOption": {"expirationPeriod": ""},
+    "offerTags": [{"tag": "weekend"}]
+  }
+}
+```
+
+- **Buy options** support `multiQuantityEnabled` and `legacyCompatible`.
+  Only one buy option per product can support legacy billing flows.
+- **Rent options** require an ISO 8601 `rentalPeriod` from purchase.
+  Optional `expirationPeriod` limits time after use starts. Omit it on
+  creation for no extra limit. Clear it on update with an empty string
+  to leave only the overall rental period in place.
+- **Tags** replace the entire option tag list. Use `"offerTags": []` to
+  clear it. Linked offers inherit option tags in the billing library.
+- **Withdrawal rights** use `taxAndComplianceSettings.withdrawalRightType`.
+  Use `WITHDRAWAL_RIGHT_SERVICE` for services or explicitly set
+  `WITHDRAWAL_RIGHT_DIGITAL_CONTENT` to restore the default.
+
+If you change the rental period, check that the existing expiration period
+still fits or change both in the same request.
+
+| Rental period | Allowed expiration periods when set |
+| --- | --- |
+| `PT48H` | `PT24H` |
+| `PT72H` | `PT24H`, `PT48H` |
+| `P30D` | `PT24H`, `PT48H`, `P1W` |
+| `P60D` | `P1M` |
+
+Omitted settings stay unchanged. You cannot switch between buy and rent.
+Use separate commands for [later regional edits](#purchase-option-regions),
+state changes and deletion.
+
+Check the app, IDs, state, regions version and proposed terms. Confirm once
+with `rollout confirm <token>` or the same MCP tool with
+`{"confirm":"<token>"}`. The token stores the validated changes. Preview
+again to use a revised file. Under the shared product lock, Rollout rereads
+the parent and rechecks the option's presence, terms and pinned version.
+Conflicts require a fresh preview. Rollout merges into the latest purchase
+options, preserving sibling order, existing offers and unrelated settings.
+Pause external edits during the final read and write. Rollout submits the
+purchase options directly to Play without automatic retries. Changes can
+take time to appear. If the result is uncertain, check Play before retrying.
+
+### Purchase option regions
+
+Use `product purchase-option set-regions` to change regional terms for one
+buy or rent option. Its global state and buy or rent settings stay unchanged.
+For the [CLI example](#everyday-commands), put only the changes in
+`regions.json`. This example closes India where the option was `AVAILABLE`,
+keeps its existing price, opens Germany at EUR 4.49 and sets future defaults.
+
+```json
+{
+  "regionalPricingAndAvailabilityConfigs": [
+    {"regionCode": "IN", "availability": "NO_LONGER_AVAILABLE"},
+    {
+      "regionCode": "DE",
+      "availability": "AVAILABLE",
+      "price": {"currencyCode": "EUR", "units": "4", "nanos": 490000000}
+    }
+  ],
+  "newRegionsConfig": {
+    "availability": "AVAILABLE",
+    "usdPrice": {"currencyCode": "USD", "units": "4", "nanos": 990000000},
+    "eurPrice": {"currencyCode": "EUR", "units": "4", "nanos": 490000000}
+  }
+}
+```
+
+Over MCP, pass the changes as `changes` to `play_set_purchase_option_regions`.
+This example closes only India. Override the configured app with `--package`
+or `package_name`.
+
+```json
+{
+  "product_id": "premium",
+  "purchase_option_id": "permanent",
+  "changes": {
+    "regionalPricingAndAvailabilityConfigs": [
+      {"regionCode": "IN", "availability": "NO_LONGER_AVAILABLE"}
+    ]
+  }
+}
+```
+
+| [Play availability](https://developers.google.com/android-publisher/api-ref/rest/v3/monetization.onetimeproducts) | Effect in that region |
+| --- | --- |
+| `AVAILABLE` | Allow purchases when the option is active. |
+| `NO_LONGER_AVAILABLE` | Stop sales of a previously `AVAILABLE` option. |
+| `AVAILABLE_IF_RELEASED` | Make the option available when its pre-order releases. |
+| `AVAILABLE_FOR_OFFERS_ONLY` | Allow linked offers while keeping the option itself unavailable. |
+
+List each region once. New entries require availability and a full local
+price. Omitted fields, regions and sibling options keep their values. Each supplied price
+replaces the full amount. Rollout verifies currencies, using a Play quote
+for new markets, and never converts prices automatically. A single invalid
+entry rejects the request.
+
+For a defaults-only edit, supply just `newRegionsConfig`. Include USD and
+EUR prices when creating it. Use `AVAILABLE` to apply the defaults in future
+markets or `NO_LONGER_AVAILABLE` to disable previously enabled defaults.
+These are the only two availability values for future markets.
+
+Review current and proposed terms and the product's regions version.
+Rollout gets the version from Play automatically and accepts no override.
+The token pins the validated changes. Editing the file requires a new
+preview. Confirm once with `rollout confirm <token>` or call the same MCP
+tool with `{"confirm":"<token>"}`. Rollout rereads the product under the
+shared product lock and preserves unrelated changes. If the requested terms
+or version changed, preview again. Pause external edits during the final
+read and write. Rollout submits directly to Play without automatic retries.
+Changes can take time to appear. If the result is uncertain, check the
+product in Play before trying again.
+
+### Creating and editing one-time product offers
+
+Use `play_create_product_offer` with an unused offer ID on an existing
+purchase option. This example creates a draft with a 20% discount in the
+US and one redemption. Choose dates for your campaign before previewing.
+
+```json
+{
+  "product_id": "premium",
+  "purchase_option_id": "buy",
+  "offer_id": "sale",
+  "changes": {
+    "discountedOffer": {
+      "startTime": "2030-01-01T00:00:00Z",
+      "endTime": "2030-01-08T00:00:00Z",
+      "redemptionLimit": "1"
+    },
+    "regionalPricingAndAvailabilityConfigs": [
+      {"regionCode": "US", "availability": "AVAILABLE", "relativeDiscount": 0.2}
+    ]
+  }
+}
+```
+
+To change just the US discount to 25%, call `play_update_product_offer`
+with the same IDs. The schedule, redemption limit, availability, other
+markets and offer state stay unchanged.
+
+```json
+{
+  "product_id": "premium",
+  "purchase_option_id": "buy",
+  "offer_id": "sale",
+  "changes": {
+    "regionalPricingAndAvailabilityConfigs": [
+      {"regionCode": "US", "relativeDiscount": 0.25}
+    ]
+  }
+}
+```
+
+For the [CLI examples](#everyday-commands), save only the inner `changes`
+objects as `sale.json` and `discount.json`. Supply the three IDs separately.
+Use `--package` or MCP `package_name` to override the configured app.
+
+- Choose one [offer kind](https://developers.google.com/android-publisher/api-ref/rest/v3/monetization.onetimeproducts.purchaseOptions.offers).
+  You cannot switch kinds. Supplying the kind object again replaces it
+  in full, so include all schedule and limit fields you want to keep.
+- Use `discountedOffer` on a buy or rent option. Use RFC 3339 timestamps
+  with the start before the end. Both `discountedOffer` and
+  `gameRewardOffer` accept a string `redemptionLimit` from `"1"` to `"50"`.
+  Omitting the limit from that object or setting it to `"0"` allows
+  unlimited redemptions.
+- Game rewards require a buy option and `free: {}` in each market.
+  Play checks for a product icon.
+- For `preOrderOffer`, supply `startTime`, `endTime`, `releaseTime` and
+  the immutable `priceChangeBehavior`. Choose a future start and allow
+  at least 24 hours before the end. Schedule release at or after the end
+  and within 365 days of the start. Use
+  `PRE_ORDER_PRICE_CHANGE_BEHAVIOR_TWO_POINT_LOWEST` to charge the lower of
+  the initial and release prices or `PRE_ORDER_PRICE_CHANGE_BEHAVIOR_NEW_ORDERS_ONLY`
+  to keep the original price for existing orders.
+- [Configure pre-orders](https://support.google.com/googleplay/android-developer/answer/16430488?hl=en)
+  before activating the buy option. Play Console requires a start at least
+  three days in the future. Each available pre-order region needs
+  `AVAILABLE_IF_RELEASED` on the option. Release can only move later.
+  Move the start only between future dates. You cannot shorten a live
+  pre-order. Pre-orders become immutable one hour before release. Rollout
+  blocks disabling or removing active markets because that can cancel orders.
+- List each region once. A new market needs `AVAILABLE` and one pricing
+  choice. Use `noOverride: {}` for the purchase option price, a
+  `relativeDiscount` strictly between 0 and 1, or an `absoluteDiscount`
+  in local currency. For example, `{"currencyCode":"USD","units":"1"}`
+  takes one US dollar off the purchase option price. The remaining price
+  must be positive.
+- Existing regions merge by `regionCode`. Use `NO_LONGER_AVAILABLE` to
+  stop sales in a previously available market or list region codes in
+  `removeRegions` to remove them explicitly. Supplying `offerTags` replaces
+  all tags. Use `offerTags: []` to clear them.
+
+**Pause external edits before confirming.** Rollout checks the exact
+offer ID at preview and again under the product lock. Creation pins the
+product's regions version. Updates require an existing offer and pin its
+own version. Play can still update an offer created by another editor
+between the final absence check and the create request.
+
+Review the app, IDs, state, schedule, eligibility and regional prices.
+Confirm once with `rollout confirm <token>` or call the same MCP tool
+with `{"confirm":"<token>"}`. The token stores the validated changes.
+Preview again if you revise the file or relevant terms change. Rollout
+submits one request directly to Play without automatic retries. Changes
+can take a few hours to propagate. If the result is uncertain, inspect
+the offer before trying again. Activation, cancellation and deletion
+are separate commands.
+
+### Creating and editing subscription offers
+
+Use `play_create_subscription_offer` with an unused offer ID on an existing
+auto-renewing plan. This example offers seven free days in the US to people
+who have never had the premium subscription. The new offer starts in
+`DRAFT`. Activate it separately with `subscription offer set-state`.
+
+```json
+{
+  "product_id": "premium",
+  "base_plan_id": "monthly",
+  "offer_id": "trial",
+  "changes": {
+    "targeting": {"acquisitionRule": {"scope": {"thisSubscription": {}}}},
+    "regionalConfigs": [{"regionCode": "US", "newSubscriberAvailability": true}],
+    "phases": [{
+      "duration": "P7D",
+      "recurrenceCount": 1,
+      "regionalConfigs": [{"regionCode": "US", "free": {}}]
+    }]
+  }
+}
+```
+
+To replace the tags on the existing trial, call
+`play_update_subscription_offer` with the following arguments.
+
+```json
+{
+  "product_id": "premium",
+  "base_plan_id": "monthly",
+  "offer_id": "trial",
+  "changes": {"offerTags": [{"tag": "welcome"}]}
+}
+```
+
+For the [CLI examples](#everyday-commands), save only the inner `changes`
+objects as `trial.json` and `tags.json`. Supply the three IDs separately.
+Override the configured app with `--package` or MCP `package_name`.
+
+- Supply one or two ordered phases. Each phase must cover exactly the
+  offer's regions. Choose one price mode per region and phase. Use
+  `free: {}`, a fixed `price`, an `absoluteDiscount` in the local currency,
+  or a `relativeDiscount` strictly between 0 and 1. For example, `0.25`
+  takes 25% off the base price prorated for the phase duration.
+- Repeating phases must match the base plan's billing period. When the
+  periods match, Rollout checks that a fixed price does not exceed the
+  base price and an absolute discount leaves a positive price. Play
+  enforces regional minimum prices after proration and determines final
+  eligibility under its targeting rules.
+- For future markets, use `otherRegionsConfig` with
+  `otherRegionsNewSubscriberAvailability` on the offer. Each phase's
+  `otherRegionsConfig` takes `free`, `relativeDiscount`, `otherRegionsPrices`
+  or `absoluteDiscounts`. The last two require both `usdPrice` and `eurPrice`.
+- On update, omitted fields keep their values. Rollout merges
+  `regionalConfigs` by `regionCode`. Set `newSubscriberAvailability` to
+  `false` to stop new signups in a market. To remove a market, list its
+  code in `removeRegions`. When adding or removing markets, supply the
+  complete replacement `phases` array, including all retained markets.
+- Supplying `phases`, `offerTags` or `targeting` replaces that entire field.
+  Use `offerTags: []` to clear tags or `clearTargeting: true` to return
+  eligibility decisions to the app. See [Play's targeting rules](https://developers.google.com/android-publisher/api-ref/rest/v3/monetization.subscriptions.basePlans.offers#SubscriptionOfferTargeting).
+- Set `startTime` and `endTime` using RFC 3339 timestamps. The end must
+  follow the start. Use `clearStartTime: true` or `clearEndTime: true` to
+  remove a boundary. An update preserves the offer's state. An active
+  offer still depends on the base plan, schedule and eligibility rules.
+
+Review the app, IDs, state, schedule, targeting, regional terms, base
+prices and regions version. For older catalogues, override the version
+with `--regions-version YYYY/MM` or `regions_version`. The token stores the
+validated changes. Preview again after revising the file. Confirm once
+with `rollout confirm <token>` or the same MCP tool with
+`{"confirm":"<token>"}`. Rollout rechecks the offer and parent terms under
+the shared subscription lock. If relevant terms changed, preview again.
+Pause external edits during the final read and write. Rollout submits
+directly to Play without automatic retries. Changes can take a few hours
+to propagate. If the result is uncertain, check Play before trying again.
+
+### Creating a subscription
+
+Use an unused product ID. Rollout checks that the subscription is missing
+at preview and confirmation. A permission error or an ambiguous response
+blocks creation. Use [subscription update](#subscription-metadata) for an
+existing ID.
+
+**Wait for other Play edits before previewing or confirming.** Rollout
+opens a temporary edit to check the app's default language. This can
+invalidate a release edit for the same app and credentials. See the
+[shared edit lock instructions](#subscription-metadata) for CI.
+
+This example calls `play_create_subscription` for an app whose default
+language is US English. For the [CLI example](#everyday-commands), save
+only the inner `subscription` object as `subscription.json`. To override
+the configured app, use `--package` or the top-level `package_name`.
+
+```json
+{
+  "product_id": "pro",
+  "subscription": {
+    "listings": [
+      {"languageCode": "en-US", "title": "Pro", "benefits": ["Offline access"]}
+    ],
+    "basePlans": [
+      {
+        "basePlanId": "monthly",
+        "autoRenewingBasePlanType": {"billingPeriodDuration": "P1M"},
+        "regionalConfigs": [
+          {
+            "regionCode": "DE",
+            "newSubscriberAvailability": true,
+            "price": {"currencyCode": "EUR", "units": "4", "nanos": 990000000}
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+Include a title for each unique language, including the app default.
+Optional [metadata](#subscription-metadata) includes descriptions,
+benefits, `taxAndComplianceSettings` and `restrictedPaymentCountries`.
+Omit `basePlans` to start without plans. Otherwise give each plan a
+unique ID and follow the [base plan rules](#creating-and-updating-base-plans)
+for auto-renewing, prepaid or installment terms. All plans start in
+`DRAFT`. Configure transition targets, offers, legacy offer references
+and activation separately.
+
+Review the app, subscription ID, metadata, regions version and every
+regional price and availability setting. For older catalogues use
+`--regions-version YYYY/MM` or `regions_version`. Even with an override,
+Rollout requests a USD 1 quote to verify plan currencies. It keeps the
+prices you supplied.
+
+Confirm once with `rollout confirm <token>` or the same MCP tool with
+`{"confirm":"<token>"}`. The token stores the validated content. Preview
+again after editing the file. Rollout repeats the checks under the
+subscription lock. Pause external edits during the final checks and
+submission. Rollout submits directly to Play without automatic retries.
+Changes can take time to appear. Check Play before retrying if the result
+is uncertain.
+
+### Subscription metadata
+
+Use `subscription update` for one existing subscription. Base plans,
+offers, prices and states stay unchanged. For the [CLI example](#everyday-commands),
+put only the changes in `changes.json`. This example replaces the US English
+benefits, adds or updates a French title and removes a Canadian French listing.
+
+```json
+{
+  "listings": [
+    {"languageCode": "en-US", "benefits": ["Offline access", "Unlimited exports"]},
+    {"languageCode": "fr-FR", "title": "Accès Pro"}
+  ],
+  "removeListings": ["fr-CA"]
+}
+```
+
+Over MCP, pass the same object as `changes` to `play_update_subscription`.
+For example, this request replaces the entire payment restriction list.
+Purchases in the US and Canada will require payment methods registered in
+the buyer's country. Previously listed countries omitted here lose that restriction.
+
+```json
+{
+  "product_id": "pro",
+  "changes": {
+    "restrictedPaymentCountries": {"regionCodes": ["US", "CA"]}
+  }
+}
+```
+
+- **Listings** merge by `languageCode`. Include a title for each new locale.
+  Use `"description": ""` to clear a description. Supply the entire ordered
+  list of up to four benefits, or `"benefits": []` to clear it.
+- **Removals** require `removeListings`. List each locale once, either for
+  editing or removal. Rollout checks the app's default language in a
+  temporary Play edit and refuses to remove the default listing.
+  Rollout serializes read and write edits per app. It uses
+  `.rollout-edit-locks` under the OS account home directory across login
+  sessions. Changing `TMPDIR` or the config location does not move the locks.
+  If the default
+  is unavailable or read-only, or CI jobs use separate filesystems,
+  set `ROLLOUT_EDIT_LOCK_DIR` to the same absolute, writable,
+  private directory for all readers and writers (mode 0700 on Unix).
+  Use a shared filesystem that supports file locking. Opening a Play edit
+  can invalidate another edit for the same app and credentials. Before
+  previewing or confirming a removal, wait for releases and other edits
+  from external clients or separate edit lock directories to finish.
+- **Tax and compliance** changes go under `taxAndComplianceSettings`.
+  Rollout merges `taxRateInfoByRegionCode` by country key and
+  `regionalProductAgeRatingInfos` by `regionCode` (currently US only).
+  Regional tax fields include `taxTier`, `eligibleForStreamingServiceTaxRate`
+  and `streamingTaxType`. Set the US `streamingTaxType` to
+  `STREAMING_TAX_TYPE_UNSPECIFIED` to stop collecting telecommunications
+  tax. Omitting the field preserves the current category. You can also set `eeaWithdrawalRightType`,
+  `productTaxCategoryCode` and `isTokenizedDigitalAsset`. Omitted fields
+  keep their values. An explicit `false` changes the setting.
+- **Payment restrictions** can be cleared with
+  `"restrictedPaymentCountries": {"regionCodes": []}`.
+
+Override the configured app with `--package` or `package_name`. Rollout
+resolves the current regions version. For older catalogues, specify
+`--regions-version YYYY/MM` or `regions_version`.
+
+Review the app, subscription, regions version, removals and full replacement
+lists before confirming once with `rollout confirm <token>` or the same MCP
+tool with `{"confirm":"<token>"}`. The token stores the validated changes.
+Preview again to use a revised file. Rollout rereads the subscription under
+the shared subscription lock, preserves unrelated edits and requires a fresh
+preview if targeted values or the applicable regions version changed.
+Pause external edits during the final read and write. Rollout sends the
+changed fields directly to Play without automatic retries. Changes can take
+time to appear. If Play omits cleared payment restrictions from the
+response, Rollout reads the subscription again to verify all requested
+changes. If the result is uncertain, check Play before trying again.
+
+### Creating and updating base plans
+
+Use `subscription base-plan create` for an unused plan ID on an existing
+subscription. Use `subscription base-plan update` for an existing plan.
+Pass the subscription and plan IDs separately from the changes. Override
+the configured app with `--package` or `package_name`.
+
+For the [CLI examples](#everyday-commands), save this as `plan.json`.
+Over MCP, call `play_create_base_plan` with `product_id` set to `premium`,
+`base_plan_id` set to `quarterly` and this object as `changes`.
+
+```json
+{
+  "autoRenewingBasePlanType": {"billingPeriodDuration": "P3M"},
+  "regionalConfigs": [
+    {
+      "regionCode": "DE",
+      "newSubscriberAvailability": true,
+      "price": {"currencyCode": "EUR", "units": "12", "nanos": 990000000}
+    }
+  ]
+}
+```
+
+Choose exactly one plan type. Include `newSubscriberAvailability` and a
+local price for every initial region. If you include `otherRegionsConfig`,
+supply availability and both USD and EUR prices. The plan starts in
+`DRAFT` even if a region allows new signups. Use `subscription base-plan set-state`
+to activate it. Use [base plan regions](#base-plan-regions) for later changes
+to regional terms or `otherRegionsConfig` defaults.
+
+This `play_update_base_plan` request changes the monthly plan's grace period
+and replaces its tags. For the CLI, save only the inner `changes` object as
+`changes.json`.
+
+```json
+{
+  "product_id": "premium",
+  "base_plan_id": "monthly",
+  "changes": {
+    "autoRenewingBasePlanType": {"gracePeriodDuration": "P7D"},
+    "offerTags": [{"tag": "monthly"}]
+  }
+}
+```
+
+**Plan settings.** Supply `billingPeriodDuration` on creation. The type and
+billing period are immutable. Omitted settings stay unchanged on update.
+
+- `autoRenewingBasePlanType` supports legacy billing. Only one plan can be
+  `legacyCompatible`. Set `legacyCompatibleSubscriptionOfferId` to an empty
+  string to remove the legacy offer selection.
+- `prepaidBasePlanType` uses `timeExtension` to control top-ups.
+- `installmentsBasePlanType` requires monthly billing (`P1M`), a
+  `committedPaymentsCount` of 3–24 and a `renewalType` specifying whether
+  renewal starts another commitment. All three are immutable. Enable
+  installments only in Brazil, France, Italy or Spain.
+- Auto-renewing and installment plans support `resubscribeState`,
+  `prorationMode`, `gracePeriodDuration` and `accountHoldDuration`. Grace
+  and account hold together must total 30–60 days. Set `accountHoldDuration`
+  to an empty string to restore Play's recommended hold.
+- `offerTags` replaces the entire tag list. Use `[]` to clear it. Linked
+  offers inherit plan tags in the billing library.
+
+**Transitions** apply to new purchases. Existing subscribers keep their
+original transition terms. On an auto-renewing plan without legacy
+compatibility, supply `transitionTargetConfig` with both `productId` and
+`basePlanId` for the destination. Choose another auto-renewing plan with
+the same billing period and coverage for the source markets. Active plans
+require an active destination. To remove a target on update, supply
+`"clearTransitionTarget": true` instead.
+
+Rollout resolves the current regions version. For older catalogues, use
+`--regions-version YYYY/MM` or `regions_version`. Creation uses a USD 1
+Play quote to check local currencies even with an override. Rollout
+keeps the prices you supply.
+
+Review the app, IDs, state, regions version and terms. Confirm once with
+`rollout confirm <token>` or call the same MCP tool with
+`{"confirm":"<token>"}`. The token stores the validated changes. Preview
+again to use a revised file. Rollout locks the subscription and any new
+transition target subscription before rereading either. It holds the locks
+through submission and verifies the plan's presence, targeted terms and version.
+Conflicts require a fresh preview. Rollout merges into the latest base
+plans, preserving sibling order, states, offers and unrelated settings.
+Pause external edits during the final read and write. Rollout submits the
+base plans directly to Play without automatic retries. Changes can take
+time to appear. If the result is uncertain, check Play before trying again.
+
+### Base plan regions
+
+Use `subscription base-plan set-regions` to change where new subscribers
+can sign up for one plan. The plan's global state stays unchanged. Existing
+subscribers keep their renewal prices.
+
+For the [CLI example](#everyday-commands), put only the changes in
+`regions.json`. This example opens India at INR 199, closes Germany to new
+signups while keeping its price, and sets defaults for future markets.
+
+```json
+{
+  "regionalConfigs": [
+    {
+      "regionCode": "IN",
+      "newSubscriberAvailability": true,
+      "price": {"currencyCode": "INR", "units": "199", "nanos": 0}
+    },
+    {"regionCode": "DE", "newSubscriberAvailability": false}
+  ],
+  "otherRegionsConfig": {
+    "newSubscriberAvailability": true,
+    "usdPrice": {"currencyCode": "USD", "units": "4", "nanos": 990000000},
+    "eurPrice": {"currencyCode": "EUR", "units": "4", "nanos": 490000000}
+  }
+}
+```
+
+Over MCP, pass the same object as `changes` to `play_set_base_plan_regions`.
+This request closes only Germany to new signups.
+
+```json
+{
+  "product_id": "premium",
+  "base_plan_id": "monthly",
+  "changes": {
+    "regionalConfigs": [{"regionCode": "DE", "newSubscriberAvailability": false}]
+  }
+}
+```
+
+- List each region once. Omitted regions and fields keep their values.
+  Supply `newSubscriberAvailability` for each new entry. To enable a
+  region without an existing price, supply its local price.
+- For a defaults-only edit, supply just `otherRegionsConfig`. When creating
+  it, include availability and both USD and EUR prices.
+- Each supplied Money object replaces the whole price. Use a currency
+  code, a string for whole units and integer billionths for nanos. Rollout
+  checks the existing currency and never converts prices automatically.
+  A single invalid entry rejects the whole request.
+
+Override the configured app with `--package` or `package_name`. For an older
+catalogue, use `--regions-version YYYY/MM` or `regions_version`. Even with
+an override, Rollout requests a Play quote to verify the currency for new
+or unpriced regions.
+
+Review the old and proposed values and regions version. Rollout stages the
+validated content, so changing the file requires a new preview. Confirm once
+with `rollout confirm <token>` or call the same MCP tool with
+`{"confirm":"<token>"}`. Rollout rereads the subscription under its shared
+lock, rejects changes to the previewed terms and preserves unrelated edits.
+Pause external edits during the final read and write. Rollout submits the
+update directly to Play, and changes can take time to appear.
+
+### Migrating legacy renewal prices
+
+Use `subscription base-plan migrate-prices` to move existing subscribers to
+one base plan's current regional prices. The catalogue prices stay unchanged.
+Choose an `ACTIVE` or `INACTIVE` auto-renewing plan. Existing subscribers
+can be affected even where the plan is closed to new customers.
+
+For the [CLI example](#everyday-commands), save a JSON array directly in
+`migrations.json`. Include at least one priced region and list each uppercase
+two-letter region code once. Supply an RFC 3339 cutoff with a time zone and an explicit price
+increase mode for every region.
+
+```json
+[
+  {
+    "regionCode": "US",
+    "oldestAllowedPriceVersionTime": "2025-01-01T00:00:00Z",
+    "priceIncreaseType": "PRICE_INCREASE_TYPE_OPT_IN"
+  }
+]
+```
+
+Over MCP, call `play_migrate_base_plan_prices` with the array under
+`regionalPriceMigrations`. Use `--package` or `package_name` to override
+the configured app.
+
+```json
+{
+  "product_id": "premium",
+  "base_plan_id": "monthly",
+  "regionalPriceMigrations": [
+    {
+      "regionCode": "US",
+      "oldestAllowedPriceVersionTime": "2025-01-01T00:00:00Z",
+      "priceIncreaseType": "PRICE_INCREASE_TYPE_OPT_IN"
+    }
+  ]
+}
+```
+
+Only price cohorts **strictly before** the cutoff move. A cohort exactly
+at the cutoff keeps its price. Play notifies affected subscribers. Decreases
+apply at the next billing date. Increases apply at the next billing date
+after the required notice period, subject to the [requested mode](https://developers.google.com/android-publisher/api-ref/rest/v3/RegionalPriceMigrationConfig).
+
+- `PRICE_INCREASE_TYPE_OPT_IN` requires subscribers to accept the increase
+  to avoid cancellation.
+- `PRICE_INCREASE_TYPE_OPT_OUT` allows the increase without acceptance.
+  Initiate the first opt-out increase for each app in Play Console and
+  provide the [required in-app notice](https://developer.android.com/google/play/billing/price-changes).
+  Play can fall back to opt-in if regional, frequency or amount limits
+  prevent opt-out. Rollout sends the exact mode you requested.
+
+**Check for a migration already in progress before confirming.** Rollout
+rechecks catalogue prices but cannot detect pending subscriber price changes.
+If [two migrations overlap](https://developer.android.com/google/play/billing/price-changes#handle-overlapping-price-changes),
+Play cancels the pending change for subscribers included in both migrations.
+The new price change replaces it and starts a new notice period.
+
+Check each region's target amount, currency, cutoff and mode in the
+preview. Prior prices and affected subscriber counts are unknown. Rollout
+uses Play's current regions version without an override. The token stores
+the validated request, so editing the file cannot change a pending migration.
+
+Confirm with `rollout confirm <first-token>`, review the warning and run
+`rollout confirm <second-token>`. Over MCP, call the same tool first with
+`{"confirm":"<first-token>"}` and then with `{"confirm":"<second-token>"}`.
+Only the second confirmation submits the migration. Rollout rechecks the
+plan, prices, currencies and regions version under the subscription lock.
+Changes require a fresh preview. Pause external edits during confirmation.
+
+Rollout submits one [migration request](https://developers.google.com/android-publisher/api-ref/rest/v3/monetization.subscriptions.basePlans/migratePrices)
+directly to Play. Acceptance starts processing. Allow time for propagation,
+notifications and billing. Rollout never retries an uncertain submission.
+If the outcome is unclear, check Play Console before taking further action.
 
 ## Users and permissions
 
@@ -916,7 +1842,7 @@ blocked_operations = ["halt_release"]  # PLAY_BLOCKED_OPS=halt_release
 | Setting | Effect |
 | --- | --- |
 | `production_lock` | Every write touching `production` takes a second confirmation |
-| `max_rollout_fraction` | Refuses a write past this fraction. Completing a release counts as 1.0, so `0.2` lets CI stage and grow a rollout but never finish one |
+| `max_rollout_fraction` | Refuses a write past this fraction. Completing a release counts as 1.0, so `0.2` lets CI stage and grow a rollout but never finish one. Also limits [Microsoft Store packages](microsoft.md#gradual-rollouts) |
 | `blocked_operations` | Refuses these tools outright |
 
 They are re-checked when a token is confirmed, not only when it is issued, so

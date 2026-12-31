@@ -72,6 +72,18 @@ func validQuoteMoney(m *regionalMoney, currency string, allowZero bool) bool {
 		m.Units >= 0 && m.Nanos >= 0 && m.Nanos < 1_000_000_000 && (allowZero || m.Units > 0 || m.Nanos > 0)
 }
 
+// A partial quote cannot establish a market's currency or the catalogue version.
+func (c *Client) fetchRegionQuote(ctx context.Context, pkg string, source regionalMoney, out any) error {
+	body := map[string]regionalMoney{"price": source}
+	data, err := c.fetch(ctx, c.cfg.BaseURL+"/"+publisherAPIPath+"/applications/"+pkg+"/pricing:convertRegionPrices", http.MethodPost, nil, body, fetchOptions{
+		client: c.http, policy: retryNever, accept: "application/json", requireOK: true,
+	})
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(data, out)
+}
+
 func runConvertRegionPrices(ctx context.Context, c *Client, args ConvertRegionPricesArgs) (ConvertRegionPricesResult, error) {
 	var empty ConvertRegionPricesResult
 	pkg, err := c.resolvePackage(args.PackageName)
@@ -99,8 +111,8 @@ func runConvertRegionPrices(ctx context.Context, c *Client, args ConvertRegionPr
 			EUR *regionalMoney `json:"eurPrice"`
 		} `json:"convertedOtherRegionsPrice"`
 	}
-	body := map[string]regionalMoney{"price": source}
-	if err := c.do(ctx, http.MethodPost, "applications/"+pkg+"/pricing:convertRegionPrices", nil, body, &quote); err != nil {
+	err = c.fetchRegionQuote(ctx, pkg, source, &quote)
+	if err != nil {
 		return empty, toolError("convert_region_prices", fmt.Errorf("quote %s: %w", source, err))
 	}
 	if !regionsVersionPattern.MatchString(quote.RegionVersion.Version) {

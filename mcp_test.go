@@ -190,36 +190,44 @@ func TestCLIAndMCPSurfacesMatch(t *testing.T) {
 	api := newFakePlayAPI(t, func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, http.StatusOK, `{}`) })
 	t.Setenv("PLAY_API_BASE_URL", api.URL)
 	t.Setenv("PLAY_PACKAGE_NAME", "com.example.app")
+	t.Setenv("MICROSOFT_API_BASE_URL", api.URL)
 	original := configPath
 	configPath = writeConfig(t, "")
 	t.Cleanup(func() { configPath = original })
 
+	for _, p := range platforms() {
+		t.Run(p.Name, func(t *testing.T) { assertSurfacesMatch(t, p) })
+	}
+}
+
+func assertSurfacesMatch(t *testing.T, p *Platform) {
+	t.Helper()
 	names := listTools(t, func(ctx context.Context, server *mcp.Server) error {
-		return registerPlatformsOn(ctx, server, []*Platform{playPlatform})
+		return registerPlatformsOn(ctx, server, []*Platform{p})
 	})
 
 	registered := map[string]bool{}
 	for _, name := range names {
-		if !strings.HasPrefix(name, playPlatformName+"_") {
+		if !strings.HasPrefix(name, p.Name+"_") {
 			t.Errorf("tool %q is not namespaced — the registrar applies the prefix", name)
 			continue
 		}
-		registered[strings.TrimPrefix(name, playPlatformName+"_")] = true
+		registered[strings.TrimPrefix(name, p.Name+"_")] = true
 	}
 
 	declared := map[string]string{} // MCP tool name -> CLI path
-	for _, cmd := range playPlatform.Commands {
-		collectMCPTools(t, cmd, "rollout play "+cmd.Name(), declared)
+	for _, cmd := range p.Commands {
+		collectMCPTools(t, cmd, "rollout "+p.Name+" "+cmd.Name(), declared)
 	}
 
 	for tool, path := range declared {
 		if !registered[tool] {
-			t.Errorf("`%s` declares MCP tool %s_%s, which is not registered — add it to registerPlayTools", path, playPlatformName, tool)
+			t.Errorf("`%s` declares MCP tool %s_%s, which is not registered on the MCP server", path, p.Name, tool)
 		}
 	}
 	for tool := range registered {
 		if _, ok := declared[tool]; !ok {
-			t.Errorf("MCP tool %s_%s has no CLI subcommand — add one to playPlatform.Commands and tag it with mcpTool(%q)", playPlatformName, tool, tool)
+			t.Errorf("MCP tool %s_%s has no CLI subcommand — add one to the platform's Commands and tag it with mcpTool(%q)", p.Name, tool, tool)
 		}
 	}
 }
@@ -234,7 +242,7 @@ func collectMCPTools(t *testing.T, cmd *cobra.Command, path string, out map[stri
 		if tool == "" {
 			t.Errorf("`%s` is runnable but declares no MCP tool — tag it with Annotations: mcpTool(\"…\")", path)
 		} else if existing, dup := out[tool]; dup {
-			t.Errorf("`%s` and `%s` both claim MCP tool %s_%s", existing, path, playPlatformName, tool)
+			t.Errorf("`%s` and `%s` both claim MCP tool %s", existing, path, tool)
 		} else {
 			out[tool] = path
 		}

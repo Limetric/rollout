@@ -5,7 +5,7 @@ an MCP tool. Same handler, same arguments, same result.
 
 | | CLI | MCP |
 | --- | --- | --- |
-| Namespace | `rollout play …` | `play_…` |
+| Namespace | `rollout play …`, `rollout microsoft …` | `play_…`, `microsoft_…` |
 | Grouping | by noun (`rollout play release halt`) | by verb (`play_halt_release`) |
 
 The two front-ends order words differently on purpose. On the CLI,
@@ -20,10 +20,11 @@ it shares a handler with (`Annotations: mcpTool("halt_release")`), and
 ## Rules
 
 - **Tool names are written unprefixed at the registration site.** The registrar
-  (`toolRegistrar` in `mcp.go`) applies `play_`. Never hand-write the prefix —
+  (`toolRegistrar` in `mcp.go`) applies the platform's. Never hand-write the prefix —
   it would double up.
 - **Every tool is registered in two places**: the platform's `Commands` in
-  `platform_play.go` (CLI) and `registerPlayTools` in `mcp_play.go` (MCP).
+  `platform_play.go` (CLI) and `registerPlayTools` in `mcp_play.go` (MCP), or
+  their `_microsoft.go` counterparts.
 - **Shared commands are not namespaced** and are CLI-only: `login`, `doctor`,
   `config`, `confirm`, `audit`, `mcp`, `version`. An MCP host has its own
   configuration and its own confirmation UI; exposing `rollout login` as a tool
@@ -82,22 +83,37 @@ it shares a handler with (`Annotations: mcpTool("halt_release")`), and
 | `rollout play products` | `play_products` |
 | `rollout play convert-region-prices` | `play_convert_region_prices` |
 | `rollout play product get` | `play_get_product` |
+| `rollout play product create` | `play_create_product` |
+| `rollout play product update` | `play_update_one_time_product` |
 | `rollout play product delete` | `play_delete_product` |
 | `rollout play product offers` | `play_product_offers` |
 | `rollout play product offer get` | `play_get_product_offer` |
+| `rollout play product offer create` | `play_create_product_offer` |
+| `rollout play product offer update` | `play_update_product_offer` |
 | `rollout play product offer set-state` | `play_set_product_offer_state` |
 | `rollout play product offer cancel` | `play_cancel_product_offer` |
 | `rollout play product offer delete` | `play_delete_product_offer` |
 | `rollout play product set` | `play_update_product` |
 | `rollout play product set-prices` | `play_set_product_prices` |
+| `rollout play product purchase-option create` | `play_create_purchase_option` |
+| `rollout play product purchase-option update` | `play_update_purchase_option` |
+| `rollout play product purchase-option set-regions` | `play_set_purchase_option_regions` |
 | `rollout play product purchase-option set-state` | `play_set_purchase_option_state` |
 | `rollout play product purchase-option delete` | `play_delete_purchase_option` |
 | `rollout play subscriptions` | `play_subscriptions` |
 | `rollout play subscription get` | `play_subscription` |
+| `rollout play subscription create` | `play_create_subscription` |
+| `rollout play subscription update` | `play_update_subscription` |
 | `rollout play subscription delete` | `play_delete_subscription` |
 | `rollout play subscription base-plan set-prices` | `play_set_base_plan_prices` |
+| `rollout play subscription base-plan create` | `play_create_base_plan` |
+| `rollout play subscription base-plan update` | `play_update_base_plan` |
+| `rollout play subscription base-plan set-regions` | `play_set_base_plan_regions` |
+| `rollout play subscription base-plan migrate-prices` | `play_migrate_base_plan_prices` |
 | `rollout play subscription base-plan set-state` | `play_set_base_plan_state` |
 | `rollout play subscription base-plan delete` | `play_delete_base_plan` |
+| `rollout play subscription offer create` | `play_create_subscription_offer` |
+| `rollout play subscription offer update` | `play_update_subscription_offer` |
 | `rollout play subscription offer set-state` | `play_set_offer_state` |
 | `rollout play subscription offer delete` | `play_delete_subscription_offer` |
 
@@ -154,6 +170,55 @@ developer account id (`--developer-id`, `PLAY_DEVELOPER_ID`, or
 | `rollout play reports get` | `play_report` |
 | `rollout play reports installs` | `play_installs` |
 | `rollout play reports ratings` | `play_ratings` |
+
+## Microsoft Store
+
+| CLI | MCP |
+| --- | --- |
+| `rollout microsoft apps` | `microsoft_apps` |
+| `rollout microsoft listing` | `microsoft_listing` |
+| `rollout microsoft listing set` | `microsoft_update_listing` |
+| `rollout microsoft listing sync` | `microsoft_sync_listing` |
+| `rollout microsoft images` | `microsoft_images` |
+| `rollout microsoft images upload` | `microsoft_upload_images` |
+| `rollout microsoft images reorder` | `microsoft_reorder_images` |
+| `rollout microsoft images delete` | `microsoft_delete_images` |
+| `rollout microsoft trailers` | `microsoft_trailers` |
+| `rollout microsoft trailers upload` | `microsoft_upload_trailer` |
+| `rollout microsoft trailers reorder` | `microsoft_reorder_trailers` |
+| `rollout microsoft trailers delete` | `microsoft_delete_trailers` |
+| `rollout microsoft details` | `microsoft_details` |
+| `rollout microsoft details set` | `microsoft_update_details` |
+| `rollout microsoft packages` | `microsoft_packages` |
+| `rollout microsoft packages upload` | `microsoft_upload_packages` |
+| `rollout microsoft packages delete` | `microsoft_delete_packages` |
+| `rollout microsoft rollout` | `microsoft_rollout` |
+| `rollout microsoft rollout set` | `microsoft_update_rollout` |
+| `rollout microsoft rollout halt` | `microsoft_halt_rollout` |
+| `rollout microsoft rollout finalize` | `microsoft_finalize_rollout` |
+| `rollout microsoft flights` | `microsoft_flights` |
+| `rollout microsoft flights create` | `microsoft_create_flight` |
+| `rollout microsoft flights delete` | `microsoft_delete_flight` |
+| `rollout microsoft addons` | `microsoft_addons` |
+| `rollout microsoft pricing` | `microsoft_pricing` |
+| `rollout microsoft pricing set` | `microsoft_update_pricing` |
+| `rollout microsoft pricing tiers` | `microsoft_price_tiers` |
+| `rollout microsoft submission status` | `microsoft_submission_status` |
+| `rollout microsoft exe listing` | `microsoft_exe_listing` |
+| `rollout microsoft exe listing set` | `microsoft_update_exe_listing` |
+| `rollout microsoft exe listing sync` | `microsoft_sync_exe_listing` |
+| `rollout microsoft exe images` | `microsoft_exe_images` |
+| `rollout microsoft exe images upload` | `microsoft_upload_exe_images` |
+| `rollout microsoft exe images reorder` | `microsoft_reorder_exe_images` |
+| `rollout microsoft exe images delete` | `microsoft_delete_exe_images` |
+| `rollout microsoft exe details` | `microsoft_exe_details` |
+| `rollout microsoft exe details set` | `microsoft_update_exe_details` |
+| `rollout microsoft exe packages` | `microsoft_exe_packages` |
+| `rollout microsoft exe packages add` | `microsoft_add_exe_package` |
+| `rollout microsoft exe packages set` | `microsoft_update_exe_package` |
+| `rollout microsoft exe packages delete` | `microsoft_delete_exe_package` |
+| `rollout microsoft exe submission status` | `microsoft_exe_submission_status` |
+| `rollout microsoft exe submission submit` | `microsoft_submit_exe` |
 
 ## Confirming a write from either front-end
 

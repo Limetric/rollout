@@ -175,6 +175,8 @@ type fetchOptions struct {
 	maxBytes int64
 	// A destructive delete must have a definitive acknowledgement.
 	expectEmptyDelete bool
+	// Migration may return an empty HTTP 200 as well as an empty JSON object or 204.
+	expectEmptyMigration bool
 	// A pending or partial response cannot confirm a completed action.
 	requireOK bool
 }
@@ -246,10 +248,17 @@ func (c *Client) fetch(ctx context.Context, rawURL, method string, query url.Val
 		if opts.requireOK && resp.StatusCode != http.StatusOK {
 			return nil, fmt.Errorf("unexpected HTTP %d for %s", resp.StatusCode, method)
 		}
-		if opts.expectEmptyDelete && resp.StatusCode != http.StatusNoContent {
+		if (opts.expectEmptyDelete || opts.expectEmptyMigration) && resp.StatusCode != http.StatusNoContent {
+			if opts.expectEmptyMigration && resp.StatusCode == http.StatusOK && len(data) == 0 {
+				return data, nil
+			}
+			action := "deletion"
+			if opts.expectEmptyMigration {
+				action = "migration"
+			}
 			var ack map[string]json.RawMessage
 			if resp.StatusCode != http.StatusOK || json.Unmarshal(data, &ack) != nil || ack == nil || len(ack) != 0 {
-				return nil, fmt.Errorf("unexpected deletion response (HTTP %d) — verify the outcome in Play Console", resp.StatusCode)
+				return nil, fmt.Errorf("unexpected %s response (HTTP %d) — verify the outcome in Play Console", action, resp.StatusCode)
 			}
 		}
 		return data, nil
@@ -264,6 +273,7 @@ func (c *Client) fetch(ctx context.Context, rawURL, method string, query url.Val
 // code from Google's error envelope, which is what the actionable messages key
 // off. A transport failure (no response at all) is a plain error, not this type.
 type apiError struct {
+	Code    int // Code in the Google error envelope, zero for an unstructured response.
 	Status  int
 	Reason  string
 	Message string
@@ -336,6 +346,7 @@ func parseAPIError(status int, body []byte) error {
 	}
 	err := &apiError{Status: status}
 	if json.Unmarshal(body, &envelope) == nil && envelope.Error.Message != "" {
+		err.Code = envelope.Error.Code
 		err.Message = envelope.Error.Message
 		err.Reason = envelope.Error.Status
 		if len(envelope.Error.Errors) > 0 {

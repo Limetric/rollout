@@ -17,8 +17,9 @@ type WriteResult struct {
 	ConfirmToken string `json:"confirm_token,omitempty"`
 	Preview      string `json:"preview,omitempty"`
 	Detail       string `json:"detail,omitempty"`
-	// EditID is the Play edit the confirmed write was committed in. It is the
-	// handle that correlates a change here with the Console's activity log.
+	// EditID is the Play edit, or the Microsoft Store submission, the confirmed
+	// write was committed in. It is the handle that correlates a change here
+	// with the store's own records.
 	EditID string `json:"edit_id,omitempty"`
 	// NextActionHint points the agent at the next tool to call to continue a
 	// workflow (e.g. promoting a staged release once its rollout looks healthy).

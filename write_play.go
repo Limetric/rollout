@@ -44,8 +44,19 @@ const (
 	dispatchCancelProductOffer      = "cancel_product_offer"
 	dispatchDeleteSubscription      = "delete_subscription"
 	dispatchDeleteBasePlan          = "delete_base_plan"
+	dispatchSubscriptionOffer       = "configure_subscription_offer"
 	dispatchDeleteSubscriptionOffer = "delete_subscription_offer"
+	dispatchMigratePlanPrices       = "migrate_base_plan_prices"
+	dispatchEditProductOffer        = "edit_product_offer"
+	dispatchCreateProduct           = "create_one_time_product"
+	dispatchUpdateOneTimeProduct    = "update_one_time_product"
+	dispatchCreateSubscription      = "create_subscription"
+	dispatchUpdateSubscription      = "update_subscription"
+	dispatchBasePlan                = "configure_base_plan"
+	dispatchPlanRegions             = "base_plan_regions"
 	dispatchPlanPrices              = "plan_prices"
+	dispatchPurchaseOption          = "configure_purchase_option"
+	dispatchOptionRegions           = "purchase_option_regions"
 	dispatchProductPrices           = "product_prices"
 	// dispatchUpload uploads an artifact and, unless asked not to, adds it to a
 	// track — both inside one edit, because an artifact uploaded into an edit
@@ -237,6 +248,14 @@ func playApplyNote(dispatch string) string {
 		return "Two confirmations required. The final confirmation submits cancellation directly to Play. Changes can take a few hours to propagate."
 	case dispatchDeleteSubscription, dispatchDeleteBasePlan, dispatchDeleteProduct, dispatchDeletePurchaseOption, dispatchDeleteProductOffer, dispatchDeleteSubscriptionOffer:
 		return "Two confirmations required. The final confirmation submits the deletion directly to Play. Changes can take a few hours to propagate."
+	case dispatchMigratePlanPrices:
+		return "Two confirmations required. The final confirmation submits the migration directly to Play. Changes can take a few hours to propagate. Acceptance does not mean billing has completed."
+	case dispatchEditProductOffer, dispatchCreateProduct, dispatchPurchaseOption, dispatchUpdateOneTimeProduct:
+		return "Confirmation submits one-time product changes directly to Play. Changes can take a few hours to propagate."
+	case dispatchSubscriptionOffer, dispatchBasePlan, dispatchCreateSubscription, dispatchUpdateSubscription:
+		return "Confirmation submits subscription changes directly to Play. Changes can take a few hours to propagate."
+	case dispatchPlanRegions, dispatchOptionRegions:
+		return "Confirmation submits regional changes directly to Play. Changes can take a few hours to propagate."
 	case dispatchPlanPrices, dispatchProductPrices:
 		return "Confirming submits the price change directly to Play. It can take a few hours to reach all new purchases."
 	case dispatchDirect:
@@ -271,14 +290,36 @@ func (c *Client) applyMutation(ctx context.Context, p *PendingMutation) (*applyO
 		return c.applyProductOfferState(ctx, p)
 	case dispatchCancelProductOffer:
 		return c.applyCancelProductOffer(ctx, p)
+	case dispatchPurchaseOption:
+		return c.applyPurchaseOption(ctx, p)
+	case dispatchOptionRegions:
+		return c.applyOptionRegions(ctx, p)
 	case dispatchProductPrices:
 		return c.applyProductPrices(ctx, p)
 	case dispatchDeleteSubscription:
 		return c.applyDeleteSubscription(ctx, p)
 	case dispatchDeleteBasePlan:
 		return c.applyDeleteBasePlan(ctx, p)
+	case dispatchSubscriptionOffer:
+		return c.applySubscriptionOffer(ctx, p)
 	case dispatchDeleteSubscriptionOffer:
 		return c.applyDeleteSubscriptionOffer(ctx, p)
+	case dispatchMigratePlanPrices:
+		return c.applyMigratePlanPrices(ctx, p)
+	case dispatchEditProductOffer:
+		return c.applyEditProductOffer(ctx, p)
+	case dispatchCreateProduct:
+		return c.applyCreateProduct(ctx, p)
+	case dispatchUpdateOneTimeProduct:
+		return c.applyUpdateOneTimeProduct(ctx, p)
+	case dispatchCreateSubscription:
+		return c.applyCreateSubscription(ctx, p)
+	case dispatchUpdateSubscription:
+		return c.applyUpdateSubscription(ctx, p)
+	case dispatchBasePlan:
+		return c.applyBasePlan(ctx, p)
+	case dispatchPlanRegions:
+		return c.applyPlanRegions(ctx, p)
 	case dispatchPlanPrices:
 		return c.applyPlanPrices(ctx, p)
 	case dispatchDirect:

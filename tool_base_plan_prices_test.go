@@ -214,7 +214,7 @@ func TestPlanPriceConfirmationWaitsBeforeRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lock, err := priceLock("subscription", "com.example.app", "premium")
+	lock, err := playResourceLock("subscription", "com.example.app", "premium")
 	if err != nil {
 		t.Fatal(err)
 	}

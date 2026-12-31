@@ -130,13 +130,35 @@ func registerPlayTools(ctx context.Context, reg *toolRegistrar) error {
 		"Read one subscription by product ID, with its base plans, their regional availability, and every offer hanging off them.",
 		runSubscription)
 
+	addTool(reg, client, "create_product_offer", "Preview a draft one-time product offer. Pause external edits because Play can overwrite a concurrently created offer. Confirm to submit.", runCreateProductOffer)
+	addTool(reg, client, "update_product_offer", "Preview one promotion edit without changing state. Kind settings replace the complete schedule and limit. Regional changes merge by code. Confirm to submit.", runUpdateProductOffer)
+	addTool(reg, client, "create_product", "Preview a new one-time product with localized listings and draft purchase options. Confirm to submit directly to Play. Pause external edits because Play can update an existing product if another editor creates it concurrently.", runCreateProduct)
+	addTool(reg, client, "update_one_time_product", "Preview changes to an existing one-time product's listings, inherited offer tags, tax and compliance settings or payment restrictions. Confirm with the staged token to submit directly to Play.", runUpdateOneTimeProduct)
 	addTool(reg, client, "update_product",
 		"Create or update a managed in-app product. The preview diffs prices region by region, including the ones a write would REMOVE: the API replaces the whole price map rather than merging it, so a region missing from the file loses its price. Previews first and returns a confirm token.",
 		runUpdateProduct)
 
+	addTool(reg, client, "create_purchase_option", "Preview adding a draft buy or rent option with initial regional prices on an existing one-time product. Confirm to submit directly to Play.", runCreatePurchaseOption)
+	addTool(reg, client, "update_purchase_option", "Preview partial buy or rent settings, replacement offer tags or withdrawal rights. Confirm to submit directly to Play without changing state or regional prices.", runUpdatePurchaseOption)
+	addTool(reg, client, "set_purchase_option_regions",
+		"Update regional availability, prices and future market defaults for a buy or rent purchase option. Preview first, then confirm. Leaves the global option state unchanged.",
+		runSetPurchaseOptionRegions)
+
 	addTool(reg, client, "set_product_prices",
 		"Preview regional prices for one existing buy or rent option of a one-time product. Confirmation rechecks prices and submits directly to Play. Propagation can take a few hours.",
 		runSetProductPrices)
+
+	addTool(reg, client, "migrate_base_plan_prices",
+		"Move existing legacy subscribers to current auto-renewing plan prices. Requires explicit regional cutoffs and price increase modes. Play notifies affected subscribers. Confirm twice.",
+		runMigrateBasePlanPrices)
+
+	addTool(reg, client, "create_subscription", "Preview a new subscription with localized listings and optional draft base plans. Preview and confirmation open a temporary Play edit to check the default language. Pause external edits. Confirm to submit directly without activation.", runCreateSubscription)
+	addTool(reg, client, "update_subscription", "Preview changes to subscription listings, tax and compliance settings or payment restrictions. Confirm with the staged token to submit directly to Play.", runUpdateSubscription)
+	addTool(reg, client, "create_base_plan", "Preview adding a draft auto-renewing, prepaid or installment base plan with initial regional prices to an existing subscription. Confirm to submit directly to Play.", runCreateBasePlan)
+	addTool(reg, client, "update_base_plan", "Preview partial base plan settings, transition target or replacement tags. Confirmation preserves state and regional pricing.", runUpdateBasePlan)
+	addTool(reg, client, "set_base_plan_regions",
+		"Change availability and prices for selected base plan regions or future markets. Supply exact local prices. Preview first, then confirm. Does not migrate existing subscribers.",
+		runSetBasePlanRegions)
 
 	addTool(reg, client, "set_base_plan_prices",
 		"Preview and confirm local prices for new purchases, including prepaid top-ups. Rechecks prices before applying. No legacy price migration. Propagation can take a few hours.",
@@ -154,6 +176,8 @@ func registerPlayTools(ctx context.Context, reg *toolRegistrar) error {
 		"Permanently delete one draft subscription base plan after two confirmations. Dependent offers block deletion and must be reviewed separately.",
 		runDeleteBasePlan)
 
+	addTool(reg, client, "create_subscription_offer", "Preview a draft offer for an auto-renewing base plan with regional prices and ordered phases. Confirm to submit without activation.", runCreateSubscriptionOffer)
+	addTool(reg, client, "update_subscription_offer", "Preview a subscription offer edit. Supplied phases, tags and targeting replace those fields in full. Regional availability merges by region. Confirm to submit without changing state.", runUpdateSubscriptionOffer)
 	addTool(reg, client, "delete_subscription_offer",
 		"Permanently delete one draft subscription offer. Preview the full offer, then confirm twice. Leaves the base plan and sibling offers unchanged.",
 		runDeleteSubscriptionOffer)
