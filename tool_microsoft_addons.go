@@ -120,7 +120,7 @@ func (c *MicrosoftClient) addOnsByApp(ctx context.Context, appID string, known [
 			ids = append(ids, addOn.ID)
 		})
 		if kind := microsoftUnsupportedType(err); kind != "" {
-			incomplete = append(incomplete, fmt.Sprintf("app %s has an add-on of the type %s, and Microsoft's API then refuses to list the app's add-ons — look in Partner Center for those missing here", app, kind))
+			incomplete = append(incomplete, fmt.Sprintf("app %s has an add-on of the type %s, and Microsoft's API then refuses to list the app's add-ons — look in Partner Center for those missing here; `rollout microsoft pricing --addon <Store ID>` can still read the one-time ones", app, kind))
 		} else if err != nil && (!isMicrosoftNotFound(err) || len(ids) > 0) {
 			return out, fmt.Errorf("list the add-ons of app %s: %w", app, err)
 		}

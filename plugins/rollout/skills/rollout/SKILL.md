@@ -500,7 +500,9 @@ rollout microsoft rollout set --app 9NBLGGH4R315 --percentage 50   # once it is 
   command shows.
 - Microsoft's API does not support subscriptions. `microsoft addons` cannot list
   the add-ons of an app that has one, and names that app in its message. That does
-  not mean the app has no add-ons: send the user to Partner Center for them.
+  not mean the app has no add-ons. `microsoft pricing --addon ID` still reads its
+  one-time add-ons: ask the user for their Store IDs from Partner Center. For the
+  subscription itself, send the user to Partner Center.
 - A refusal about the app's price means the API cannot keep it. Do not look for
   a way around it: send the user to Partner Center.
 - Leaving a field out keeps it. Empty one with `--clear <field>`.
