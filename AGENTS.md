@@ -63,9 +63,9 @@ PLAY_SERVICE_ACCOUNT_FILE=key.json PLAY_PACKAGE_NAME=com.example.app \
 go test -tags integration -count=1 -v ./...
 ```
 
-`subscription_probe_test.go` is the opt-in check of Microsoft Store subscription
-prices. It stays in test code: no command may change a subscription's price
-before that check has shown what the API does.
+The Microsoft Store submission API gives no access to subscriptions: it refuses
+to read one, and to list the add-ons of an app that has one (#90). So there is no
+command for their prices.
 
 ## Layout
 
